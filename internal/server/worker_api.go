@@ -170,11 +170,20 @@ func (s *Server) handleJobClaim(w http.ResponseWriter, r *http.Request) {
 	defer deadline.Stop()
 
 	for {
-		if s.store.IsWorkerPaused(r.Context(), wk.ID) {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
 		wake := s.notifier.Wait()
+		// A paused worker waits like one facing an empty queue (unpausing wakes it):
+		// answering at once made it poll thousands of times a second.
+		if s.store.IsWorkerPaused(r.Context(), wk.ID) {
+			select {
+			case <-wake:
+				continue
+			case <-deadline.C:
+				w.WriteHeader(http.StatusNoContent)
+				return
+			case <-r.Context().Done():
+				return
+			}
+		}
 		jobs, err := s.store.ClaimJobs(r.Context(), wk.ID, count, req.AvailableCapacity, func() string { return store.RandomToken("cjt_") })
 		if err != nil {
 			if r.Context().Err() != nil {

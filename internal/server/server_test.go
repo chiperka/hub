@@ -368,3 +368,40 @@ func TestProgressBatchRecordsStepsInOrder(t *testing.T) {
 		t.Fatalf("execute: got %+v", p)
 	}
 }
+
+func TestPausedWorkerClaimWaits(t *testing.T) {
+	h := newHarness(t)
+	var prov struct{ Token string }
+	h.do("POST", "/api/workers", "", map[string]string{"name": "w"}, &prov)
+	var reg struct {
+		WorkerID string `json:"worker_id"`
+	}
+	h.do("POST", "/api/workers/register", prov.Token, map[string]any{"hostname": "h", "concurrency": 1, "capacity": 4}, &reg)
+	if code := h.do("POST", "/api/workers/"+reg.WorkerID+"/pause", "", nil, nil); code != 200 {
+		t.Fatalf("pause: %d", code)
+	}
+	start := time.Now()
+	if code := h.do("POST", "/api/jobs/claim", prov.Token, map[string]any{"worker_id": reg.WorkerID, "timeout_ms": 300, "available_capacity": 4}, nil); code != 204 {
+		t.Fatalf("claim of a paused worker: %d", code)
+	}
+	if d := time.Since(start); d < 250*time.Millisecond {
+		t.Fatalf("a paused worker's claim must wait for its timeout, returned after %s", d)
+	}
+
+	// Unpausing wakes a waiting claim, which then gets the queued job.
+	var req map[string]any
+	json.Unmarshal([]byte(suiteJSON), &req)
+	h.do("POST", "/api/runs", "", req, nil)
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		h.do("POST", "/api/workers/"+reg.WorkerID+"/unpause", "", nil, nil)
+	}()
+	var res struct{ Jobs []map[string]any }
+	start = time.Now()
+	if code := h.do("POST", "/api/jobs/claim", prov.Token, map[string]any{"worker_id": reg.WorkerID, "count": 1, "timeout_ms": 5000, "available_capacity": 4}, &res); code != 200 || len(res.Jobs) != 1 {
+		t.Fatalf("claim after unpause: %d %d jobs", code, len(res.Jobs))
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("unpause must wake the claim, took %s", d)
+	}
+}
