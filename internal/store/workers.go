@@ -55,7 +55,7 @@ func scanWorker(sc interface{ Scan(...any) error }) (*Worker, error) {
 }
 
 func (s *Store) ListWorkers(ctx context.Context) ([]Worker, error) {
-	rows, err := s.rdb.QueryContext(ctx, `SELECT `+workerCols+` FROM workers w ORDER BY w.is_local DESC, w.created_at`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+workerCols+` FROM workers w ORDER BY w.is_local DESC, w.created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -72,11 +72,11 @@ func (s *Store) ListWorkers(ctx context.Context) ([]Worker, error) {
 }
 
 func (s *Store) GetWorker(ctx context.Context, id string) (*Worker, error) {
-	return scanWorker(s.rdb.QueryRowContext(ctx, `SELECT `+workerCols+` FROM workers w WHERE w.id=?`, id))
+	return scanWorker(s.db.QueryRowContext(ctx, `SELECT `+workerCols+` FROM workers w WHERE w.id=?`, id))
 }
 
 func (s *Store) GetWorkerByToken(ctx context.Context, tokenID int64) (*Worker, error) {
-	return scanWorker(s.rdb.QueryRowContext(ctx, `SELECT `+workerCols+` FROM workers w WHERE w.token_id=?`, tokenID))
+	return scanWorker(s.db.QueryRowContext(ctx, `SELECT `+workerCols+` FROM workers w WHERE w.token_id=?`, tokenID))
 }
 
 // JoinedWorkerPrefix marks the IDs of workers that registered themselves with
@@ -85,7 +85,7 @@ const JoinedWorkerPrefix = "wj-"
 
 // GetJoinedWorker finds a self-registered worker by name.
 func (s *Store) GetJoinedWorker(ctx context.Context, name string) (*Worker, error) {
-	return scanWorker(s.rdb.QueryRowContext(ctx, `SELECT `+workerCols+` FROM workers w WHERE w.id LIKE ? AND w.name=?
+	return scanWorker(s.db.QueryRowContext(ctx, `SELECT `+workerCols+` FROM workers w WHERE w.id LIKE ? AND w.name=?
 		ORDER BY w.created_at LIMIT 1`, JoinedWorkerPrefix+"%", name))
 }
 
@@ -168,7 +168,7 @@ func (s *Store) RenameWorker(ctx context.Context, id, name string) error {
 
 func (s *Store) IsWorkerPaused(ctx context.Context, id string) bool {
 	var p bool
-	s.rdb.QueryRowContext(ctx, `SELECT paused FROM workers WHERE id=?`, id).Scan(&p)
+	s.db.QueryRowContext(ctx, `SELECT paused FROM workers WHERE id=?`, id).Scan(&p)
 	return p
 }
 

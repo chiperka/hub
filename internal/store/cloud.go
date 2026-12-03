@@ -148,7 +148,7 @@ func (s *Store) SaveCloudServer(ctx context.Context, c *CloudServer) error {
 
 func (s *Store) GetCloudServer(ctx context.Context, id string) (*CloudServer, error) {
 	var c CloudServer
-	if err := s.rdb.QueryRowContext(ctx, `SELECT `+cloudCols+` FROM cloud_servers WHERE id=?`, id).Scan(c.fields()...); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT `+cloudCols+` FROM cloud_servers WHERE id=?`, id).Scan(c.fields()...); err != nil {
 		return nil, notFound(err)
 	}
 	return &c, nil
@@ -156,7 +156,7 @@ func (s *Store) GetCloudServer(ctx context.Context, id string) (*CloudServer, er
 
 // ListCloudServers returns servers that are active, or ended after `since` (unix ms).
 func (s *Store) ListCloudServers(ctx context.Context, since int64) ([]CloudServer, error) {
-	rows, err := s.rdb.QueryContext(ctx, `SELECT `+cloudCols+` FROM cloud_servers
+	rows, err := s.db.QueryContext(ctx, `SELECT `+cloudCols+` FROM cloud_servers
 		WHERE status NOT IN (?,?) OR deleted_at>=? OR created_at>=? ORDER BY created_at`, CloudDeleted, CloudFailed, since, since)
 	if err != nil {
 		return nil, err
@@ -175,7 +175,7 @@ func (s *Store) ListCloudServers(ctx context.Context, since int64) ([]CloudServe
 
 // ListCloudServersBetween returns every server alive at some point in [from, to).
 func (s *Store) ListCloudServersBetween(ctx context.Context, from, to int64) ([]CloudServer, error) {
-	rows, err := s.rdb.QueryContext(ctx, `SELECT `+cloudCols+` FROM cloud_servers
+	rows, err := s.db.QueryContext(ctx, `SELECT `+cloudCols+` FROM cloud_servers
 		WHERE created_at<? AND (deleted_at=0 OR deleted_at>=?) ORDER BY created_at`, to, from)
 	if err != nil {
 		return nil, err
@@ -195,7 +195,7 @@ func (s *Store) ListCloudServersBetween(ctx context.Context, from, to int64) ([]
 // CloudQueueDepth counts tests waiting to run: pending jobs of live runs.
 func (s *Store) CloudQueueDepth(ctx context.Context) int {
 	var n int
-	s.rdb.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs j JOIN runs r ON r.id=j.run_id
+	s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs j JOIN runs r ON r.id=j.run_id
 		WHERE j.status='pending' AND r.cancelled=0 AND r.snapshots_ready=1`).Scan(&n)
 	return n
 }
@@ -203,7 +203,7 @@ func (s *Store) CloudQueueDepth(ctx context.Context) int {
 // WorkerFirstCompletion returns when the worker finished its first job (0 = never).
 func (s *Store) WorkerFirstCompletion(ctx context.Context, workerID string) int64 {
 	var ts sql.NullInt64
-	s.rdb.QueryRowContext(ctx, `SELECT MIN(completed_at) FROM jobs WHERE worker_id=? AND completed_at>0`, workerID).Scan(&ts)
+	s.db.QueryRowContext(ctx, `SELECT MIN(completed_at) FROM jobs WHERE worker_id=? AND completed_at>0`, workerID).Scan(&ts)
 	return ts.Int64
 }
 
@@ -258,7 +258,7 @@ func (s *Store) ListCloudEvents(ctx context.Context, f CloudEventFilter) ([]Clou
 	}
 	q += ` ORDER BY id DESC LIMIT ?`
 	args = append(args, f.Limit)
-	rows, err := s.rdb.QueryContext(ctx, q, args...)
+	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +281,7 @@ func (s *Store) ListCloudEvents(ctx context.Context, f CloudEventFilter) ([]Clou
 func (s *Store) GetCloudEvent(ctx context.Context, id int64) (*CloudEvent, error) {
 	var e CloudEvent
 	var data string
-	err := s.rdb.QueryRowContext(ctx, `SELECT id,ts,server_id,kind,message,data FROM cloud_events WHERE id=?`, id).
+	err := s.db.QueryRowContext(ctx, `SELECT id,ts,server_id,kind,message,data FROM cloud_events WHERE id=?`, id).
 		Scan(&e.ID, &e.TS, &e.ServerID, &e.Kind, &e.Message, &data)
 	if err != nil {
 		return nil, notFound(err)
@@ -306,7 +306,7 @@ func (s *Store) AddCloudSample(ctx context.Context, smp CloudSample) error {
 }
 
 func (s *Store) ListCloudSamples(ctx context.Context, since int64) ([]CloudSample, error) {
-	rows, err := s.rdb.QueryContext(ctx, `SELECT ts,queue,servers FROM cloud_samples WHERE ts>=? ORDER BY ts`, since)
+	rows, err := s.db.QueryContext(ctx, `SELECT ts,queue,servers FROM cloud_samples WHERE ts>=? ORDER BY ts`, since)
 	if err != nil {
 		return nil, err
 	}
@@ -336,7 +336,7 @@ type CloudJobUsage struct {
 }
 
 func (s *Store) RunCloudUsage(ctx context.Context, runID string) ([]CloudJobUsage, error) {
-	rows, err := s.rdb.QueryContext(ctx, `SELECT worker_id,COUNT(*),COALESCE(SUM(duration_ms),0) FROM jobs
+	rows, err := s.db.QueryContext(ctx, `SELECT worker_id,COUNT(*),COALESCE(SUM(duration_ms),0) FROM jobs
 		WHERE run_id=? AND worker_id LIKE ? AND completed_at>0 GROUP BY worker_id`, runID, CloudWorkerPrefix+"%")
 	if err != nil {
 		return nil, err
@@ -354,7 +354,7 @@ func (s *Store) RunCloudUsage(ctx context.Context, runID string) ([]CloudJobUsag
 // RecentRunTestTime returns the summed test time and the longest test of the
 // largest finished run among the last `n` runs: the base for run-time estimates.
 func (s *Store) RecentRunTestTime(ctx context.Context, n int) (tests int, sumMs, maxMs int64) {
-	s.rdb.QueryRowContext(ctx, `SELECT COUNT(t.id),COALESCE(SUM(t.duration_ms),0),COALESCE(MAX(t.duration_ms),0)
+	s.db.QueryRowContext(ctx, `SELECT COUNT(t.id),COALESCE(SUM(t.duration_ms),0),COALESCE(MAX(t.duration_ms),0)
 		FROM tests t WHERE t.run_id=(SELECT r.id FROM (SELECT id,total FROM runs WHERE completed_at>0 AND cancelled=0
 		ORDER BY started_at DESC LIMIT ?) r ORDER BY r.total DESC LIMIT 1) AND t.completed_at>0`, n).Scan(&tests, &sumMs, &maxMs)
 	return

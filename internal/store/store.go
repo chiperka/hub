@@ -15,8 +15,7 @@ import (
 var ErrNotFound = errors.New("not found")
 
 type Store struct {
-	db  *sql.DB // the only writer: one connection serialises writes and avoids SQLITE_BUSY
-	rdb *sql.DB // readers: WAL lets them run beside the writer, so the UI and claims don't queue behind progress writes
+	db *sql.DB
 }
 
 const schema = `
@@ -176,7 +175,9 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A single connection serialises all writes and avoids SQLITE_BUSY entirely.
+	// A single connection serialises all access and avoids SQLITE_BUSY entirely.
+	// A separate read-only pool beside it was tried in 1.4.7 and stalled every
+	// write in production with 4 cloud servers, so reads stay here too.
 	db.SetMaxOpenConns(1)
 	if _, err := db.Exec(schema + cloudSchema); err != nil {
 		db.Close()
@@ -191,17 +192,8 @@ func Open(path string) (*Store, error) {
 			return nil, fmt.Errorf("migrate %s.%s: %w", c.table, c.column, err)
 		}
 	}
-	rdb, err := sql.Open("sqlite", dsn+"&_pragma=query_only(1)")
-	if err != nil {
-		db.Close()
-		return nil, err
-	}
-	rdb.SetMaxOpenConns(readConns)
-	return &Store{db: db, rdb: rdb}, nil
+	return &Store{db: db}, nil
 }
-
-// readConns is how many reads run at once beside the writer.
-const readConns = 8
 
 func addColumn(db *sql.DB, table, column, def string) error {
 	var n int
@@ -212,10 +204,7 @@ func addColumn(db *sql.DB, table, column, def string) error {
 	return err
 }
 
-func (s *Store) Close() error {
-	s.rdb.Close()
-	return s.db.Close()
-}
+func (s *Store) Close() error { return s.db.Close() }
 
 // Now returns the current time in unix milliseconds — the time unit of every column.
 func Now() int64 { return time.Now().UnixMilli() }
@@ -235,7 +224,7 @@ func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 // GetSetting returns a setting value or "" when unset.
 func (s *Store) GetSetting(ctx context.Context, key string) string {
 	var v string
-	s.rdb.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=?`, key).Scan(&v)
+	s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=?`, key).Scan(&v)
 	return v
 }
 

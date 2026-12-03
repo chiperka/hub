@@ -55,7 +55,7 @@ func RandomToken(prefix string) string {
 
 func (s *Store) CountUsers(ctx context.Context) int {
 	var n int
-	s.rdb.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
+	s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
 	return n
 }
 
@@ -71,7 +71,7 @@ func (s *Store) CreateUser(ctx context.Context, email, passwordHash string) (int
 func (s *Store) GetUserByEmail(ctx context.Context, email string) (*User, string, error) {
 	var u User
 	var hash string
-	err := s.rdb.QueryRowContext(ctx, `SELECT id,email,created_at,password_hash FROM users WHERE email=?`, email).
+	err := s.db.QueryRowContext(ctx, `SELECT id,email,created_at,password_hash FROM users WHERE email=?`, email).
 		Scan(&u.ID, &u.Email, &u.CreatedAt, &hash)
 	if err != nil {
 		return nil, "", notFound(err)
@@ -80,7 +80,7 @@ func (s *Store) GetUserByEmail(ctx context.Context, email string) (*User, string
 }
 
 func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
-	rows, err := s.rdb.QueryContext(ctx, `SELECT id,email,created_at FROM users ORDER BY id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,email,created_at FROM users ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func (s *Store) CreateSession(ctx context.Context, userID int64, token string, e
 
 func (s *Store) GetSessionUser(ctx context.Context, token string) (*User, error) {
 	var u User
-	err := s.rdb.QueryRowContext(ctx, `SELECT u.id,u.email,u.created_at FROM sessions s JOIN users u ON u.id=s.user_id
+	err := s.db.QueryRowContext(ctx, `SELECT u.id,u.email,u.created_at FROM sessions s JOIN users u ON u.id=s.user_id
 		WHERE s.token_hash=? AND s.expires_at>?`, HashToken(token), Now()).Scan(&u.ID, &u.Email, &u.CreatedAt)
 	if err != nil {
 		return nil, notFound(err)
@@ -150,7 +150,7 @@ func (s *Store) CreateToken(ctx context.Context, name, kind string) (int64, stri
 // LookupToken resolves a plain secret to its token row and bumps last_used_at.
 func (s *Store) LookupToken(ctx context.Context, secret string) (*Token, error) {
 	var t Token
-	err := s.rdb.QueryRowContext(ctx, `SELECT id,name,kind,prefix,created_at,last_used_at FROM tokens WHERE token_hash=?`, HashToken(secret)).
+	err := s.db.QueryRowContext(ctx, `SELECT id,name,kind,prefix,created_at,last_used_at FROM tokens WHERE token_hash=?`, HashToken(secret)).
 		Scan(&t.ID, &t.Name, &t.Kind, &t.Prefix, &t.CreatedAt, &t.LastUsedAt)
 	if err != nil {
 		return nil, notFound(err)
@@ -162,7 +162,7 @@ func (s *Store) LookupToken(ctx context.Context, secret string) (*Token, error) 
 }
 
 func (s *Store) ListTokens(ctx context.Context, kind string) ([]Token, error) {
-	rows, err := s.rdb.QueryContext(ctx, `SELECT id,name,kind,prefix,created_at,last_used_at FROM tokens WHERE kind=? ORDER BY id DESC`, kind)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,name,kind,prefix,created_at,last_used_at FROM tokens WHERE kind=? ORDER BY id DESC`, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +198,7 @@ func scanProject(sc interface{ Scan(...any) error }) (*Project, error) {
 }
 
 func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
-	rows, err := s.rdb.QueryContext(ctx, `SELECT `+projectCols+` FROM projects p ORDER BY p.slug`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+projectCols+` FROM projects p ORDER BY p.slug`)
 	if err != nil {
 		return nil, err
 	}
@@ -215,11 +215,11 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 }
 
 func (s *Store) GetProjectBySlug(ctx context.Context, slug string) (*Project, error) {
-	return scanProject(s.rdb.QueryRowContext(ctx, `SELECT `+projectCols+` FROM projects p WHERE p.slug=?`, slug))
+	return scanProject(s.db.QueryRowContext(ctx, `SELECT `+projectCols+` FROM projects p WHERE p.slug=?`, slug))
 }
 
 func (s *Store) GetProject(ctx context.Context, id int64) (*Project, error) {
-	return scanProject(s.rdb.QueryRowContext(ctx, `SELECT `+projectCols+` FROM projects p WHERE p.id=?`, id))
+	return scanProject(s.db.QueryRowContext(ctx, `SELECT `+projectCols+` FROM projects p WHERE p.id=?`, id))
 }
 
 // EnsureProject returns the project with slug, creating it when missing.

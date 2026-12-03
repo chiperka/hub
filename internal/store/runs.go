@@ -199,7 +199,7 @@ func (s *Store) RefreshRun(ctx context.Context, runID string) (*Run, bool, error
 }
 
 func (s *Store) GetRun(ctx context.Context, id string) (*Run, error) {
-	return scanRun(s.rdb.QueryRowContext(ctx, `SELECT `+runCols+runFrom+` WHERE r.id=?`, id))
+	return scanRun(s.db.QueryRowContext(ctx, `SELECT `+runCols+runFrom+` WHERE r.id=?`, id))
 }
 
 type RunFilter struct {
@@ -232,13 +232,13 @@ func (s *Store) ListRuns(ctx context.Context, f RunFilter) ([]Run, int, error) {
 	}
 	w := " WHERE " + strings.Join(where, " AND ")
 	var total int
-	if err := s.rdb.QueryRowContext(ctx, `SELECT COUNT(*)`+runFrom+w, args...).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*)`+runFrom+w, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	if f.Limit <= 0 {
 		f.Limit = 50
 	}
-	rows, err := s.rdb.QueryContext(ctx, `SELECT `+runCols+runFrom+w+` ORDER BY r.started_at DESC LIMIT ? OFFSET ?`,
+	rows, err := s.db.QueryContext(ctx, `SELECT `+runCols+runFrom+w+` ORDER BY r.started_at DESC LIMIT ? OFFSET ?`,
 		append(args, f.Limit, f.Offset)...)
 	if err != nil {
 		return nil, 0, err
@@ -262,7 +262,7 @@ func (s *Store) DeleteRun(ctx context.Context, id string) error {
 
 // RunIDsOlderThan returns finished runs started before ts (for retention cleanup).
 func (s *Store) RunIDsOlderThan(ctx context.Context, ts int64) ([]string, error) {
-	rows, err := s.rdb.QueryContext(ctx, `SELECT id FROM runs WHERE started_at<? AND completed_at>0`, ts)
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM runs WHERE started_at<? AND completed_at>0`, ts)
 	if err != nil {
 		return nil, err
 	}
@@ -277,7 +277,7 @@ func (s *Store) RunIDsOlderThan(ctx context.Context, ts int64) ([]string, error)
 }
 
 func (s *Store) ListSuites(ctx context.Context, runID string) ([]Suite, error) {
-	rows, err := s.rdb.QueryContext(ctx, `SELECT id,run_id,name,file_path FROM suites WHERE run_id=? ORDER BY id`, runID)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,run_id,name,file_path FROM suites WHERE run_id=? ORDER BY id`, runID)
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +335,7 @@ func (s *Store) queryTests(ctx context.Context, withDef bool, where string, args
 	if withDef {
 		cols += ",t.definition"
 	}
-	rows, err := s.rdb.QueryContext(ctx, `SELECT `+cols+testFrom+where, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+cols+testFrom+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -352,11 +352,11 @@ func (s *Store) queryTests(ctx context.Context, withDef bool, where string, args
 }
 
 func (s *Store) GetTest(ctx context.Context, id int64) (*Test, error) {
-	return scanTest(s.rdb.QueryRowContext(ctx, `SELECT `+testCols+`,t.definition`+testFrom+` WHERE t.id=?`, id), true)
+	return scanTest(s.db.QueryRowContext(ctx, `SELECT `+testCols+`,t.definition`+testFrom+` WHERE t.id=?`, id), true)
 }
 
 func (s *Store) GetTestByUUID(ctx context.Context, uuid string) (*Test, error) {
-	return scanTest(s.rdb.QueryRowContext(ctx, `SELECT `+testCols+`,t.definition`+testFrom+` WHERE t.uuid=?`, uuid), true)
+	return scanTest(s.db.QueryRowContext(ctx, `SELECT `+testCols+`,t.definition`+testFrom+` WHERE t.uuid=?`, uuid), true)
 }
 
 // FinishTest stores the terminal result of a test.
@@ -380,7 +380,7 @@ type Snapshot struct {
 }
 
 func (s *Store) ListRunSnapshots(ctx context.Context, runID string) ([]Snapshot, error) {
-	rows, err := s.rdb.QueryContext(ctx, `SELECT path,size FROM run_snapshots WHERE run_id=? ORDER BY path`, runID)
+	rows, err := s.db.QueryContext(ctx, `SELECT path,size FROM run_snapshots WHERE run_id=? ORDER BY path`, runID)
 	if err != nil {
 		return nil, err
 	}
@@ -424,7 +424,7 @@ func (s *Store) ListRunArtifacts(ctx context.Context, runID string) ([]Artifact,
 }
 
 func (s *Store) queryArtifacts(ctx context.Context, where string, arg any) ([]Artifact, error) {
-	rows, err := s.rdb.QueryContext(ctx, `SELECT a.test_id,t.uuid,a.job_id,a.name,a.size,a.created_at FROM artifacts a
+	rows, err := s.db.QueryContext(ctx, `SELECT a.test_id,t.uuid,a.job_id,a.name,a.size,a.created_at FROM artifacts a
 		JOIN tests t ON t.id=a.test_id `+where+` ORDER BY a.test_id,a.name`, arg)
 	if err != nil {
 		return nil, err
@@ -468,7 +468,7 @@ func (s *Store) GetStats(ctx context.Context) (*Stats, error) {
 	var st Stats
 	since := Now() - 24*3600*1000
 	var passed, finished int
-	err := s.rdb.QueryRowContext(ctx, `SELECT
+	err := s.db.QueryRowContext(ctx, `SELECT
 		(SELECT COUNT(*) FROM runs WHERE started_at>?),
 		(SELECT COUNT(*) FROM runs WHERE completed_at=0),
 		(SELECT COUNT(*) FROM jobs WHERE status='pending'),
@@ -482,7 +482,7 @@ func (s *Store) GetStats(ctx context.Context) (*Stats, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.rdb.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(t.status='passed'),0), COALESCE(SUM(t.status IN ('failed','error')),0),
+	s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(t.status='passed'),0), COALESCE(SUM(t.status IN ('failed','error')),0),
 		COALESCE(CAST(AVG(CASE WHEN t.duration_ms>0 THEN t.duration_ms END) AS INTEGER),0)
 		FROM tests t JOIN runs r ON r.id=t.run_id
 		WHERE r.started_at>? AND t.status IN ('passed','failed','error')`, since).
@@ -503,7 +503,7 @@ type DailyStat struct {
 
 func (s *Store) DailyStats(ctx context.Context, days int) ([]DailyStat, error) {
 	since := Now() - int64(days)*24*3600*1000
-	rows, err := s.rdb.QueryContext(ctx, `SELECT date(r.started_at/1000,'unixepoch','localtime') d,
+	rows, err := s.db.QueryContext(ctx, `SELECT date(r.started_at/1000,'unixepoch','localtime') d,
 		SUM(t.status='passed'), SUM(t.status IN ('failed','error'))
 		FROM tests t JOIN runs r ON r.id=t.run_id WHERE r.started_at>? GROUP BY d ORDER BY d`, since)
 	if err != nil {
