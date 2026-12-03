@@ -85,7 +85,9 @@ func (s *Server) userAuth(next http.HandlerFunc) http.HandlerFunc {
 // workerAuth requires a worker (spt_) token bound to a provisioned worker.
 func (s *Server) workerAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		t0 := time.Now()
 		wk := s.authWorker(r)
+		s.metrics.phase(routeOf(r.Method, r.URL.Path)+":auth", time.Since(t0))
 		if wk == nil {
 			writeError(w, http.StatusForbidden, "invalid worker token — provision the worker in the UI (Workers → Add worker)")
 			return
@@ -113,7 +115,9 @@ func (s *Server) authWorker(r *http.Request) *store.Worker {
 // jobAuth accepts the job-scoped token issued at claim time, or any worker token.
 func (s *Server) jobAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		t0 := time.Now()
 		job, err := s.store.GetJob(r.Context(), pathInt(r, "id"))
+		s.metrics.phase(routeOf(r.Method, r.URL.Path)+":auth", time.Since(t0))
 		if err != nil {
 			storeError(w, err)
 			return

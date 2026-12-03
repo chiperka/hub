@@ -265,7 +265,10 @@ func (s *Server) handleJobProgress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	job := jobFrom(r)
-	if err := s.store.RecordProgress(r.Context(), job.ID, req.Step, req.Status, req.Duration, req.Error); err != nil {
+	t0 := time.Now()
+	err := s.store.RecordProgress(r.Context(), job.ID, req.Step, req.Status, req.Duration, req.Error)
+	s.metrics.phase("POST /api/jobs/{id}/progress:db", time.Since(t0))
+	if err != nil {
 		storeError(w, err)
 		return
 	}
@@ -293,7 +296,10 @@ func (s *Server) handleJobProgressBatch(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	job := jobFrom(r)
-	if err := s.store.RecordProgressBatch(r.Context(), job.ID, req.Steps); err != nil {
+	t0 := time.Now()
+	err := s.store.RecordProgressBatch(r.Context(), job.ID, req.Steps)
+	s.metrics.phase("POST /api/jobs/{id}/progress/batch:db", time.Since(t0))
+	if err != nil {
 		storeError(w, err)
 		return
 	}
@@ -316,6 +322,8 @@ func (s *Server) handleJobLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	job := jobFrom(r)
 	if len(req.Logs) > 0 {
+		const route = "POST /api/jobs/{id}/logs"
+		t0 := time.Now()
 		p := s.jobLogPath(job.RunID, job.ID)
 		os.MkdirAll(filepath.Dir(p), 0o755)
 		f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
@@ -330,7 +338,10 @@ func (s *Server) handleJobLogs(w http.ResponseWriter, r *http.Request) {
 		}
 		bw.Flush()
 		f.Close()
+		t1 := time.Now()
+		s.metrics.phase(route+":disk", t1.Sub(t0))
 		s.store.TouchJob(r.Context(), job.ID)
+		s.metrics.phase(route+":db", time.Since(t1))
 		s.hub.Publish(runTopic(job.RunID), "test_log", map[string]any{"test_id": job.TestID, "job_id": job.ID, "logs": req.Logs})
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -391,7 +402,10 @@ func (s *Server) handleJobArtifact(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "artifact name and file are required")
 		return
 	}
+	const route = "POST /api/jobs/{id}/artifacts"
+	t0 := time.Now()
 	test, err := s.store.GetTest(r.Context(), job.TestID)
+	s.metrics.phase(route+":db", time.Since(t0))
 	if err != nil {
 		storeError(w, err)
 		return
@@ -403,18 +417,22 @@ func (s *Server) handleJobArtifact(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	t1 := time.Now()
 	n, err := io.Copy(f, src)
 	f.Close()
+	s.metrics.phase(route+":receive+disk", time.Since(t1))
 	if err != nil {
 		os.Remove(p)
 		writeError(w, http.StatusBadRequest, "upload failed: "+err.Error())
 		return
 	}
+	t2 := time.Now()
 	if err := s.store.UpsertArtifact(r.Context(), job.TestID, job.ID, clean, n); err != nil {
 		storeError(w, err)
 		return
 	}
 	s.store.TouchJob(r.Context(), job.ID)
+	s.metrics.phase(route+":db", time.Since(t2))
 	s.hub.Publish(runTopic(job.RunID), "artifact", map[string]any{"test_id": job.TestID, "name": clean, "size": n})
 	writeJSON(w, http.StatusCreated, map[string]any{"status": "ok", "name": clean, "size": n})
 }
@@ -461,7 +479,9 @@ func (s *Server) handleJobComplete(w http.ResponseWriter, r *http.Request) {
 		req.Status = store.StatusError
 	}
 	stepResults, _ := json.Marshal(req.StepResults)
+	t0 := time.Now()
 	ok, err := s.store.CompleteJob(r.Context(), job.ID, req.Status, req.ErrorMessage, req.DurationMs, stepResults, idem)
+	s.metrics.phase("POST /api/jobs/{id}/complete:db", time.Since(t0))
 	if err != nil {
 		storeError(w, err)
 		return
@@ -472,7 +492,9 @@ func (s *Server) handleJobComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("job completed", "job", job.ID, "test", job.TestName, "status", req.Status, "ms", req.DurationMs)
+	t1 := time.Now()
 	s.finishJob(job, req.Status, req.ErrorMessage, req.DurationMs)
+	s.metrics.phase("POST /api/jobs/{id}/complete:finish", time.Since(t1))
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 

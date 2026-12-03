@@ -172,6 +172,20 @@ chiperka-worker ◀── claim, progress, results ──▶ │ SQLite+files �
   - Stopping a run cancels its jobs on the workers too.
 - **Results API.** Results are also exposed at `/api/results/...`, in the same shape as the CLI's local result store.
 
+### Watching the hub itself
+
+- **Service page** (menu → Service). It shows how busy the hub is, with charts for the last hour:
+  - requests per second and worker request time;
+  - hub CPU, machine load and memory;
+  - time spent waiting for the database;
+  - traffic through the cloud server tunnels;
+  - disk use of the database, its WAL and the data directories.
+  The same data is at `GET /api/service`.
+- **Phases.** The requests table splits worker requests into phases: `auth`, `db`, `disk`, `receive+disk` and `finish`. It shows whether time goes to the database, the disk or the network.
+- **Log summary.** Every 30 s with traffic, the hub logs a `metrics` line with the busiest routes, database waits and tunnel throughput.
+- **Stalls.** When a request runs for over 30 s, the hub writes all goroutine stacks to `<data>/debug/stall-*.txt`, at most every 5 min.
+- **Profiling.** `/debug/pprof/` is available to signed-in users, and `/api/debug/metrics` returns the raw counters.
+
 ### Results from the CLI and MCP
 
 The results API serves remote runs (`cr-…`) and tests (`ct-…`) to `chiperka result` and the `chiperka mcp` tools.

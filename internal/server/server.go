@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/http/pprof"
 	"os"
 	"path"
 	"path/filepath"
@@ -41,13 +42,15 @@ type Server struct {
 	cloud    *cloud.Autoscaler
 	ui       fs.FS
 	log      *slog.Logger
+	metrics  *metrics
+	sampler  *sampler
 }
 
 func New(cfg Config, st *store.Store, ui fs.FS) *Server {
 	if cfg.JobTimeout <= 0 {
 		cfg.JobTimeout = 5 * time.Minute
 	}
-	return &Server{cfg: cfg, store: st, hub: NewHub(), notifier: NewNotifier(), registry: newRegistryAuths(), ui: ui, log: slog.Default()}
+	return &Server{cfg: cfg, store: st, hub: NewHub(), notifier: NewNotifier(), registry: newRegistryAuths(), ui: ui, log: slog.Default(), metrics: newMetrics(), sampler: &sampler{}}
 }
 
 func (s *Server) Store() *store.Store { return s.store }
@@ -98,6 +101,11 @@ func (s *Server) Handler() http.Handler {
 	// CLI protocol + UI (session or API token)
 	u := func(pattern string, h http.HandlerFunc) { mux.HandleFunc(pattern, s.userAuth(h)) }
 	u("GET /api/me", s.handleMe)
+	u("GET /api/debug/metrics", s.handleDebugMetrics)
+	u("GET /api/service", s.handleService)
+	u("GET /debug/pprof/", pprof.Index)
+	u("GET /debug/pprof/profile", pprof.Profile)
+	u("GET /debug/pprof/trace", pprof.Trace)
 	u("POST /api/me/password", s.handleChangePassword)
 	u("GET /api/overview", s.handleOverview)
 	u("GET /api/connect", s.handleConnectInfo)
@@ -224,7 +232,17 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w, status: 200}
+		if isStream(r.URL.Path) {
+			// Live event streams stay open for as long as a page is: neither slow nor stalled.
+			next.ServeHTTP(rec, r)
+			return
+		}
+		route := routeOf(r.Method, r.URL.Path)
+		id := s.metrics.begin(route)
+		body := &countingBody{r: r.Body}
+		r.Body = body
 		next.ServeHTTP(rec, r)
+		s.metrics.end(id, route, rec.status, time.Since(start), body.n)
 		// Keep the log readable: skip the chatty, healthy worker traffic and static files.
 		if rec.status < 400 && (r.URL.Path == "/api/jobs/claim" || r.URL.Path == "/api/workers/heartbeat" ||
 			strings.HasSuffix(r.URL.Path, "/logs") || strings.HasSuffix(r.URL.Path, "/progress") ||

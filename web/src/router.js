@@ -13,6 +13,7 @@ const routes = [
   { path: '/workers', component: () => import('./pages/Workers.vue'), meta: { title: 'Workers' } },
   { path: '/projects', component: () => import('./pages/Projects.vue'), meta: { title: 'Projects' } },
   { path: '/connect', component: () => import('./pages/Connect.vue'), meta: { title: 'Connect CLI' } },
+  { path: '/service', component: () => import('./pages/Service.vue'), meta: { title: 'Service' } },
   { path: '/settings', component: () => import('./pages/Settings.vue'), meta: { title: 'Settings' } },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]

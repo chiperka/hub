@@ -152,6 +152,7 @@ func main() {
 	}
 
 	go srv.RunMonitor(ctx)
+	go srv.RunMetrics(ctx)
 	if scaler.Configured() {
 		log.Info("cloud autoscaler enabled", "providers", strings.Join(mapKeys(providers), ","))
 		go scaler.Run(ctx)

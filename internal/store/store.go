@@ -15,7 +15,8 @@ import (
 var ErrNotFound = errors.New("not found")
 
 type Store struct {
-	db *sql.DB
+	db   *sql.DB
+	path string
 }
 
 const schema = `
@@ -192,7 +193,7 @@ func Open(path string) (*Store, error) {
 			return nil, fmt.Errorf("migrate %s.%s: %w", c.table, c.column, err)
 		}
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, path: path}, nil
 }
 
 func addColumn(db *sql.DB, table, column, def string) error {
@@ -205,6 +206,13 @@ func addColumn(db *sql.DB, table, column, def string) error {
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+// Path is the database file; its WAL sits beside it with a -wal suffix.
+func (s *Store) Path() string { return s.path }
+
+// DBStats reports the connection pool: WaitCount and WaitDuration show how
+// long callers queued for the single connection.
+func (s *Store) DBStats() sql.DBStats { return s.db.Stats() }
 
 // Now returns the current time in unix milliseconds — the time unit of every column.
 func Now() int64 { return time.Now().UnixMilli() }

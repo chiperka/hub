@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -169,10 +170,60 @@ func (t *tunnel) forward(remote net.Conn) {
 	}
 	defer local.Close()
 	done := make(chan struct{}, 2)
-	go func() { io.Copy(local, remote); closeWrite(local); done <- struct{}{} }()
-	go func() { io.Copy(remote, local); closeWrite(remote); done <- struct{}{} }()
+	stats := tunnelStatsFor(t.serverID)
+	go func() {
+		io.Copy(countingWriter{local, &stats.in}, remote)
+		closeWrite(local)
+		done <- struct{}{}
+	}()
+	go func() {
+		io.Copy(countingWriter{remote, &stats.out}, local)
+		closeWrite(remote)
+		done <- struct{}{}
+	}()
+	stats.conns.Add(1)
 	<-done
 	<-done
+}
+
+type tunnelStats struct{ in, out, conns atomic.Int64 }
+
+// countingWriter counts bytes as they pass, so long-lived keep-alive
+// connections show up while they are still open.
+type countingWriter struct {
+	w io.Writer
+	n *atomic.Int64
+}
+
+func (c countingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n.Add(int64(n))
+	return n, err
+}
+
+var tunnelStatsByServer sync.Map // server id -> *tunnelStats
+
+func tunnelStatsFor(serverID string) *tunnelStats {
+	v, _ := tunnelStatsByServer.LoadOrStore(serverID, &tunnelStats{})
+	return v.(*tunnelStats)
+}
+
+// TunnelTraffic is what went through one server's tunnel since the hub started.
+type TunnelTraffic struct {
+	BytesIn  int64 `json:"bytes_in"`  // from the server to the hub
+	BytesOut int64 `json:"bytes_out"` // from the hub to the server
+	Conns    int64 `json:"conns"`
+}
+
+// TunnelTrafficByServer reports what each server's tunnel has carried.
+func TunnelTrafficByServer() map[string]TunnelTraffic {
+	out := map[string]TunnelTraffic{}
+	tunnelStatsByServer.Range(func(k, v any) bool {
+		s := v.(*tunnelStats)
+		out[k.(string)] = TunnelTraffic{BytesIn: s.in.Load(), BytesOut: s.out.Load(), Conns: s.conns.Load()}
+		return true
+	})
+	return out
 }
 
 func closeWrite(c net.Conn) {
