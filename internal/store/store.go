@@ -15,7 +15,8 @@ import (
 var ErrNotFound = errors.New("not found")
 
 type Store struct {
-	db *sql.DB
+	db  *sql.DB // the only writer: one connection serialises writes and avoids SQLITE_BUSY
+	rdb *sql.DB // readers: WAL lets them run beside the writer, so the UI and claims don't queue behind progress writes
 }
 
 const schema = `
@@ -176,7 +177,6 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	// A single connection serialises all writes and avoids SQLITE_BUSY entirely.
-	// The workload (a handful of workers + UI) is far below what this can serve.
 	db.SetMaxOpenConns(1)
 	if _, err := db.Exec(schema + cloudSchema); err != nil {
 		db.Close()
@@ -191,8 +191,17 @@ func Open(path string) (*Store, error) {
 			return nil, fmt.Errorf("migrate %s.%s: %w", c.table, c.column, err)
 		}
 	}
-	return &Store{db: db}, nil
+	rdb, err := sql.Open("sqlite", dsn+"&_pragma=query_only(1)")
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	rdb.SetMaxOpenConns(readConns)
+	return &Store{db: db, rdb: rdb}, nil
 }
+
+// readConns is how many reads run at once beside the writer.
+const readConns = 8
 
 func addColumn(db *sql.DB, table, column, def string) error {
 	var n int
@@ -203,7 +212,10 @@ func addColumn(db *sql.DB, table, column, def string) error {
 	return err
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	s.rdb.Close()
+	return s.db.Close()
+}
 
 // Now returns the current time in unix milliseconds — the time unit of every column.
 func Now() int64 { return time.Now().UnixMilli() }
@@ -223,7 +235,7 @@ func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 // GetSetting returns a setting value or "" when unset.
 func (s *Store) GetSetting(ctx context.Context, key string) string {
 	var v string
-	s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=?`, key).Scan(&v)
+	s.rdb.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=?`, key).Scan(&v)
 	return v
 }
 

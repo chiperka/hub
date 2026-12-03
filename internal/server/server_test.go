@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -313,5 +314,57 @@ func TestRegistryAuthReachesClaimedJobOnly(t *testing.T) {
 		map[string]any{"status": "passed", "duration_ms": 5, "step_results": map[string]any{}}, nil)
 	if got := h.s.registry.Get(created.ID); got != nil {
 		t.Fatalf("registry auth kept after run end: %v", got)
+	}
+}
+
+func TestProgressBatchRecordsStepsInOrder(t *testing.T) {
+	h := newHarness(t)
+	var req map[string]any
+	json.Unmarshal([]byte(suiteJSON), &req)
+	var created struct{ ID string }
+	if code := h.do("POST", "/api/runs", "", req, &created); code != 201 {
+		t.Fatalf("create run: %d", code)
+	}
+	var prov struct{ Token string }
+	h.do("POST", "/api/workers", "", map[string]string{"name": "w"}, &prov)
+	var reg struct {
+		WorkerID string `json:"worker_id"`
+	}
+	h.do("POST", "/api/workers/register", prov.Token, map[string]any{"hostname": "h", "concurrency": 1, "capacity": 4}, &reg)
+	var res struct {
+		Jobs []struct {
+			JobID string `json:"job_id"`
+			Token string `json:"token"`
+		}
+	}
+	if code := h.do("POST", "/api/jobs/claim", prov.Token, map[string]any{"worker_id": reg.WorkerID, "count": 1, "timeout_ms": 200, "available_capacity": 4}, &res); code != 200 || len(res.Jobs) != 1 {
+		t.Fatalf("claim: %d", code)
+	}
+	j := res.Jobs[0]
+	steps := []map[string]any{
+		{"step": "setup_0", "status": "running"},
+		{"step": "setup_0", "status": "completed", "duration_ms": 120},
+		{"step": "execute", "status": "failed", "duration_ms": 50, "error": "boom"},
+	}
+	if code := h.do("POST", "/api/jobs/"+j.JobID+"/progress/batch", j.Token, map[string]any{"worker_id": reg.WorkerID, "steps": steps}, nil); code != 200 {
+		t.Fatalf("batch: %d", code)
+	}
+	if code := h.do("POST", "/api/jobs/"+j.JobID+"/progress/batch", j.Token, map[string]any{"steps": []map[string]any{{"status": "running"}}}, nil); code != 400 {
+		t.Fatalf("a step without a name must be refused, got %d", code)
+	}
+	id, _ := strconv.ParseInt(j.JobID, 10, 64)
+	got, err := h.s.store.ListStepProgress(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byStep := map[string]store.StepProgress{}
+	for _, p := range got {
+		byStep[p.Step] = p
+	}
+	if p := byStep["setup_0"]; p.Status != "completed" || p.DurationMs != 120 {
+		t.Fatalf("setup_0: want the later completed update, got %+v", p)
+	}
+	if p := byStep["execute"]; p.Status != "failed" || p.Error != "boom" {
+		t.Fatalf("execute: got %+v", p)
 	}
 }

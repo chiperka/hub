@@ -276,6 +276,36 @@ func (s *Server) handleJobProgress(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+// handleJobProgressBatch takes the step transitions a worker queued while its
+// previous request was in flight; newer workers don't wait for each one.
+func (s *Server) handleJobProgressBatch(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Steps []store.ProgressUpdate `json:"steps"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	for _, u := range req.Steps {
+		if u.Step == "" || u.Status == "" {
+			writeError(w, http.StatusBadRequest, "every step needs a name and a status")
+			return
+		}
+	}
+	job := jobFrom(r)
+	if err := s.store.RecordProgressBatch(r.Context(), job.ID, req.Steps); err != nil {
+		storeError(w, err)
+		return
+	}
+	for _, u := range req.Steps {
+		s.hub.Publish(runTopic(job.RunID), "step_update", map[string]any{
+			"test_id": job.TestID, "job_id": job.ID, "step": u.Step, "status": u.Status,
+			"duration_ms": u.DurationMs, "error": u.Error,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
 func (s *Server) handleJobLogs(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Logs []json.RawMessage `json:"logs"`

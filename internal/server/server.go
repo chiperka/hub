@@ -61,6 +61,7 @@ func (s *Server) workerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/jobs/ack", s.workerAuth(s.handleJobAck))
 	// Job-scoped (job token or worker token)
 	mux.HandleFunc("POST /api/jobs/{id}/progress", s.jobAuth(s.handleJobProgress))
+	mux.HandleFunc("POST /api/jobs/{id}/progress/batch", s.jobAuth(s.handleJobProgressBatch))
 	mux.HandleFunc("POST /api/jobs/{id}/logs", s.jobAuth(s.handleJobLogs))
 	mux.HandleFunc("POST /api/jobs/{id}/artifacts", s.jobAuth(s.handleJobArtifact))
 	mux.HandleFunc("GET /api/jobs/{id}/files/{path...}", s.jobAuth(s.handleJobFile))
@@ -227,6 +228,7 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		// Keep the log readable: skip the chatty, healthy worker traffic and static files.
 		if rec.status < 400 && (r.URL.Path == "/api/jobs/claim" || r.URL.Path == "/api/workers/heartbeat" ||
 			strings.HasSuffix(r.URL.Path, "/logs") || strings.HasSuffix(r.URL.Path, "/progress") ||
+			strings.HasSuffix(r.URL.Path, "/progress/batch") ||
 			!strings.HasPrefix(r.URL.Path, "/api/")) {
 			return
 		}

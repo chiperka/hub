@@ -69,7 +69,7 @@ func scanJob(sc interface{ Scan(...any) error }, full bool) (*Job, error) {
 }
 
 func (s *Store) GetJob(ctx context.Context, id int64) (*Job, error) {
-	return scanJob(s.db.QueryRowContext(ctx, `SELECT `+jobCols+`,j.dag,j.step_results`+jobFrom+` WHERE j.id=?`, id), true)
+	return scanJob(s.rdb.QueryRowContext(ctx, `SELECT `+jobCols+`,j.dag,j.step_results`+jobFrom+` WHERE j.id=?`, id), true)
 }
 
 // ListTestJobs returns every attempt of a test, newest first.
@@ -107,7 +107,7 @@ func (s *Store) ListJobs(ctx context.Context, f JobFilter) ([]Job, error) {
 }
 
 func (s *Store) queryJobs(ctx context.Context, where string, args ...any) ([]Job, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+jobCols+jobFrom+where, args...)
+	rows, err := s.rdb.QueryContext(ctx, `SELECT `+jobCols+jobFrom+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -225,15 +225,33 @@ func (s *Store) AckJobs(ctx context.Context, workerID string, ids []int64) ([]Jo
 
 // RecordProgress upserts the live state of one DAG step.
 func (s *Store) RecordProgress(ctx context.Context, jobID int64, step, status string, durationMs int64, errMsg string) error {
+	return s.RecordProgressBatch(ctx, jobID, []ProgressUpdate{{Step: step, Status: status, DurationMs: durationMs, Error: errMsg}})
+}
+
+// ProgressUpdate is one step transition reported by a worker.
+type ProgressUpdate struct {
+	Step       string `json:"step"`
+	Status     string `json:"status"`
+	DurationMs int64  `json:"duration_ms"`
+	Error      string `json:"error"`
+}
+
+// RecordProgressBatch stores several step transitions in one transaction, in order.
+func (s *Store) RecordProgressBatch(ctx context.Context, jobID int64, updates []ProgressUpdate) error {
+	if len(updates) == 0 {
+		return nil
+	}
 	now := Now()
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO step_progress(job_id,step,status,duration_ms,error,started_at,updated_at)
-			VALUES(?,?,?,?,?,?,?) ON CONFLICT(job_id,step) DO UPDATE SET status=excluded.status,duration_ms=excluded.duration_ms,
-			error=excluded.error,updated_at=excluded.updated_at`, jobID, step, status, durationMs, errMsg, now, now)
-		if err != nil {
-			return err
+		for _, u := range updates {
+			_, err := tx.ExecContext(ctx, `INSERT INTO step_progress(job_id,step,status,duration_ms,error,started_at,updated_at)
+				VALUES(?,?,?,?,?,?,?) ON CONFLICT(job_id,step) DO UPDATE SET status=excluded.status,duration_ms=excluded.duration_ms,
+				error=excluded.error,updated_at=excluded.updated_at`, jobID, u.Step, u.Status, u.DurationMs, u.Error, now, now)
+			if err != nil {
+				return err
+			}
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE jobs SET last_progress_at=? WHERE id=?`, now, jobID)
+		_, err := tx.ExecContext(ctx, `UPDATE jobs SET last_progress_at=? WHERE id=?`, now, jobID)
 		return err
 	})
 }
@@ -253,7 +271,7 @@ type StepProgress struct {
 }
 
 func (s *Store) ListStepProgress(ctx context.Context, jobID int64) ([]StepProgress, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT step,status,duration_ms,error,started_at,updated_at FROM step_progress WHERE job_id=? ORDER BY started_at`, jobID)
+	rows, err := s.rdb.QueryContext(ctx, `SELECT step,status,duration_ms,error,started_at,updated_at FROM step_progress WHERE job_id=? ORDER BY started_at`, jobID)
 	if err != nil {
 		return nil, err
 	}
@@ -351,6 +369,6 @@ func (s *Store) CancelRun(ctx context.Context, runID string) ([]Job, error) {
 // PendingJobCount is used to decide whether to wake waiting workers.
 func (s *Store) PendingJobCount(ctx context.Context) int {
 	var n int
-	s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs j JOIN runs r ON r.id=j.run_id WHERE j.status='pending' AND r.snapshots_ready=1`).Scan(&n)
+	s.rdb.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs j JOIN runs r ON r.id=j.run_id WHERE j.status='pending' AND r.snapshots_ready=1`).Scan(&n)
 	return n
 }
