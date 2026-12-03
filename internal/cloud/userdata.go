@@ -112,6 +112,7 @@ type WorkerUserData struct {
 	WorkerName      string
 	WorkerToken     string
 	Concurrency     int
+	Capacity        int // 0 = the worker's default
 	TimeoutSec      int
 	SelfDestructMin int
 }
@@ -127,6 +128,9 @@ func (u WorkerUserData) Render() (string, error) {
 		"CHIPERKA_REGISTER_TIMEOUT":   "10m", // the tunnel comes up a little after boot
 		"CHIPERKA_SELF_DESTRUCT_MIN":  fmt.Sprint(u.SelfDestructMin),
 		"CHIPERKA_PROVIDER":           u.Provider,
+	}
+	if u.Capacity > 0 {
+		env["CHIPERKA_WORKER_CAPACITY"] = fmt.Sprint(u.Capacity)
 	}
 	keys := make([]string, 0, len(env))
 	for k := range env {

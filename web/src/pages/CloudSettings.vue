@@ -41,7 +41,7 @@ function fromForm(f) {
     s[p].max_servers = Number(s[p].max_servers)
   }
   s.warm_pool = s.warm_pool.map((w) => ({ ...w, servers: Number(w.servers) }))
-  for (const k of ['monthly_budget', 'disk_gb', 'worker_concurrency']) s[k] = Number(s[k])
+  for (const k of ['monthly_budget', 'disk_gb', 'worker_concurrency', 'worker_capacity']) s[k] = Number(s[k])
   return s
 }
 
@@ -346,6 +346,11 @@ const dayNames = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']
             <label class="label">Parallel tests per server</label>
             <input v-model="form.worker_concurrency" type="number" min="1" class="input" />
             <p class="mt-1 text-xs text-ink-500">Applies to newly started servers.</p>
+          </div>
+          <div>
+            <label class="label">Test weight per server</label>
+            <input v-model="form.worker_capacity" type="number" min="0" class="input" />
+            <p class="mt-1 text-xs text-ink-500">How much test weight a server takes at once (a test weighs the sum of its services' weights). 0 = the worker's default, 2 × CPUs.</p>
           </div>
           <div>
             <label class="label">Worker image</label>

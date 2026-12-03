@@ -661,7 +661,7 @@ func (a *Autoscaler) create(ctx context.Context, id string) {
 	}
 	ud, err := WorkerUserData{
 		Provider: p.Name(), HostKeyPrivate: string(hostPriv), HostKeyPublic: hostPub, HubPublicKey: a.hubPub,
-		WorkerImage: image, WorkerName: id, WorkerToken: token, Concurrency: st.WorkerConcurrency,
+		WorkerImage: image, WorkerName: id, WorkerToken: token, Concurrency: st.WorkerConcurrency, Capacity: st.WorkerCapacity,
 		TimeoutSec: int(a.cfg.TestTimeout.Seconds()), SelfDestructMin: int(SelfDestructAfter.Minutes()),
 	}.Render()
 	if err != nil {

@@ -750,6 +750,24 @@ func TestWorkerUserData(t *testing.T) {
 	}
 }
 
+func TestWorkerUserDataCapacity(t *testing.T) {
+	priv, pub, _, err := newKey("ci-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := WorkerUserData{Provider: "aws", HostKeyPrivate: string(priv), HostKeyPublic: pub, HubPublicKey: "ssh-ed25519 AAAA hub",
+		WorkerImage: "w:1", WorkerName: "ci-1", WorkerToken: "spt_x", Concurrency: 8, TimeoutSec: 600, SelfDestructMin: 300}
+	ud, _ := u.Render()
+	if strings.Contains(ud, "CHIPERKA_WORKER_CAPACITY") {
+		t.Error("capacity 0 must leave the worker's default")
+	}
+	u.Capacity = 160
+	ud, _ = u.Render()
+	if !strings.Contains(ud, "CHIPERKA_WORKER_CAPACITY=160") {
+		t.Error("user data lacks the worker capacity")
+	}
+}
+
 func TestSettingsCopiesAreIndependent(t *testing.T) {
 	e := newEnv(t, nil)
 	c := e.a.Settings()

@@ -55,9 +55,11 @@ type Settings struct {
 	AWSSpotToOnDemand bool             `json:"aws_spot_to_on_demand"`
 	DiskGB            int              `json:"disk_gb"`
 
-	WorkerConcurrency int    `json:"worker_concurrency"`
-	WorkerImage       string `json:"worker_image"` // empty = the hub's CHIPERKA_WORKER_IMAGE
-	ServerImage       string `json:"server_image"` // provider image ID; empty = newest prepared image
+	WorkerConcurrency int `json:"worker_concurrency"`
+	// WorkerCapacity is the test weight a server runs at once; 0 = the worker's default (2 × CPUs).
+	WorkerCapacity int    `json:"worker_capacity"`
+	WorkerImage    string `json:"worker_image"` // empty = the hub's CHIPERKA_WORKER_IMAGE
+	ServerImage    string `json:"server_image"` // provider image ID; empty = newest prepared image
 
 	SSHAllowCIDR string `json:"ssh_allow_cidr"` // public IP of the hub, e.g. "203.0.113.7/32"
 }
@@ -186,6 +188,9 @@ func (s *Settings) Validate() []string {
 		if v <= 0 {
 			add("%s must be positive", name)
 		}
+	}
+	if s.WorkerCapacity < 0 {
+		add("test weight per server cannot be negative")
 	}
 	if s.ScaleUpDelaySec < 0 {
 		add("scale-up delay cannot be negative")
