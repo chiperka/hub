@@ -83,6 +83,9 @@ type CreateRequest struct {
 	UserData string // cloud-init
 	DiskGB   int
 	Labels   map[string]string
+	// AWS only: gp3 IOPS and throughput (MB/s); 0 = the gp3 baseline.
+	DiskIOPS       int
+	DiskThroughput int
 	// StopOnShutdown keeps a powered-off server (image builds snapshot it).
 	// Workers leave it false: on AWS a shutdown then terminates the server.
 	StopOnShutdown bool

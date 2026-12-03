@@ -54,6 +54,10 @@ type Settings struct {
 	AWSSpot           bool             `json:"aws_spot"`
 	AWSSpotToOnDemand bool             `json:"aws_spot_to_on_demand"`
 	DiskGB            int              `json:"disk_gb"`
+	// AWSDiskIOPS and AWSDiskThroughput raise the gp3 root disk above its free
+	// baseline (3000 IOPS, 125 MB/s); 0 = the baseline. They are billed extra.
+	AWSDiskIOPS       int `json:"aws_disk_iops"`
+	AWSDiskThroughput int `json:"aws_disk_throughput"` // MB/s
 
 	WorkerConcurrency int `json:"worker_concurrency"`
 	// WorkerCapacity is the test weight a server runs at once; 0 = the worker's default (2 × CPUs).
@@ -191,6 +195,15 @@ func (s *Settings) Validate() []string {
 	}
 	if s.WorkerCapacity < 0 {
 		add("test weight per server cannot be negative")
+	}
+	if s.AWSDiskIOPS != 0 && (s.AWSDiskIOPS < 3000 || s.AWSDiskIOPS > 16000) {
+		add("AWS disk IOPS must be 0 (baseline) or between 3000 and 16000")
+	}
+	if s.AWSDiskThroughput != 0 && (s.AWSDiskThroughput < 125 || s.AWSDiskThroughput > 1000) {
+		add("AWS disk throughput must be 0 (baseline) or between 125 and 1000 MB/s")
+	}
+	if iops := max(s.AWSDiskIOPS, 3000); s.AWSDiskThroughput > iops/4 {
+		add("AWS disk throughput can be at most a quarter of its IOPS (%d MB/s at %d IOPS)", iops/4, iops)
 	}
 	if s.ScaleUpDelaySec < 0 {
 		add("scale-up delay cannot be negative")

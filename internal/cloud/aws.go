@@ -430,6 +430,14 @@ func rootDiskOf(i *types.Image) awsRootDisk {
 	return d
 }
 
+// optionalInt32 leaves a zero value unset, so AWS uses its default.
+func optionalInt32(v int) *int32 {
+	if v <= 0 {
+		return nil
+	}
+	return aws.Int32(int32(v))
+}
+
 // rootDiskGB is the requested size, but never below the image's snapshot:
 // AWS refuses to start a server with a root disk smaller than its snapshot.
 func rootDiskGB(requested int, image awsRootDisk) int {
@@ -490,6 +498,8 @@ func (a *AWS) Create(ctx context.Context, r CreateRequest) (*Instance, error) {
 					VolumeSize:          aws.Int32(int32(disk)),
 					VolumeType:          types.VolumeTypeGp3,
 					DeleteOnTermination: aws.Bool(true),
+					Iops:                optionalInt32(r.DiskIOPS),
+					Throughput:          optionalInt32(r.DiskThroughput),
 				},
 			}},
 			// The worker removes itself with `shutdown`.

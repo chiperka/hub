@@ -41,7 +41,7 @@ function fromForm(f) {
     s[p].max_servers = Number(s[p].max_servers)
   }
   s.warm_pool = s.warm_pool.map((w) => ({ ...w, servers: Number(w.servers) }))
-  for (const k of ['monthly_budget', 'disk_gb', 'worker_concurrency', 'worker_capacity']) s[k] = Number(s[k])
+  for (const k of ['monthly_budget', 'disk_gb', 'aws_disk_iops', 'aws_disk_throughput', 'worker_concurrency', 'worker_capacity']) s[k] = Number(s[k])
   return s
 }
 
@@ -335,6 +335,18 @@ const dayNames = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']
             <p v-if="form.provider === 'hetzner'" class="mt-1 text-xs text-ink-500">Hetzner disks come with the server type; this applies to AWS.</p>
             <p v-else class="mt-1 text-xs text-ink-500">Never less than the server image's disk.</p>
           </div>
+          <template v-if="form.provider === 'aws'">
+            <div>
+              <label class="label">Disk IOPS</label>
+              <input v-model="form.aws_disk_iops" type="number" min="0" max="16000" class="input" />
+              <p class="mt-1 text-xs text-ink-500">0 = the free gp3 baseline of 3000. More costs extra while the server exists.</p>
+            </div>
+            <div>
+              <label class="label">Disk throughput (MB/s)</label>
+              <input v-model="form.aws_disk_throughput" type="number" min="0" max="1000" class="input" />
+              <p class="mt-1 text-xs text-ink-500">0 = the free gp3 baseline of 125 MB/s. At most a quarter of the IOPS.</p>
+            </div>
+          </template>
         </div>
       </section>
 

@@ -357,6 +357,36 @@ func TestNoSpotWithoutFallbackFails(t *testing.T) {
 	}
 }
 
+func TestAWSDiskPerformanceReachesTheServer(t *testing.T) {
+	e := newProviderEnv(t, "aws", func(s *Settings) {
+		s.Provider = "aws"
+		s.AWSSpot = false
+		s.AWSDiskIOPS = 12000
+		s.AWSDiskThroughput = 500
+	})
+	if _, err := e.a.Launch(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	e.wait()
+	if len(e.p.created) != 1 || e.p.created[0].DiskIOPS != 12000 || e.p.created[0].DiskThroughput != 500 {
+		t.Fatalf("want 12000 IOPS and 500 MB/s, got %+v", e.p.created)
+	}
+}
+
+func TestAWSDiskPerformanceValidation(t *testing.T) {
+	for _, c := range []struct {
+		iops, mbs int
+		ok        bool
+	}{{0, 0, true}, {16000, 1000, true}, {3000, 750, true}, {3000, 751, false}, {2000, 0, false}, {20000, 0, false}, {0, 100, false}} {
+		s := DefaultSettings()
+		s.SSHAllowCIDR = "203.0.113.7/32"
+		s.AWSDiskIOPS, s.AWSDiskThroughput = c.iops, c.mbs
+		if errs := s.Validate(); (len(errs) == 0) != c.ok {
+			t.Errorf("%d IOPS, %d MB/s: want ok=%v, got %v", c.iops, c.mbs, c.ok, errs)
+		}
+	}
+}
+
 func TestQuotaBacksOff(t *testing.T) {
 	e := newEnv(t, nil)
 	e.p.quota = true

@@ -699,7 +699,7 @@ try:
 			for _, loc := range ps.Locations {
 				inst, lastErr = p.Create(ctx, CreateRequest{
 					Name: id, Type: typ, Location: loc, Image: st.ServerImage, UserData: ud, DiskGB: st.DiskGB, Labels: labels,
-					Spot: spot,
+					Spot: spot, DiskIOPS: st.AWSDiskIOPS, DiskThroughput: st.AWSDiskThroughput,
 				})
 				if lastErr == nil {
 					break try
