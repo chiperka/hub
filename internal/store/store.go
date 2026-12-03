@@ -142,6 +142,9 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status, id);
 CREATE INDEX IF NOT EXISTS idx_jobs_test ON jobs(test_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_token ON jobs(token);
+-- Per-worker job counts (worker list, autoscaler) and per-run job queries.
+CREATE INDEX IF NOT EXISTS idx_jobs_worker ON jobs(worker_id, status, weight);
+CREATE INDEX IF NOT EXISTS idx_jobs_run ON jobs(run_id);
 CREATE TABLE IF NOT EXISTS step_progress (
 	job_id      INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
 	step        TEXT NOT NULL,

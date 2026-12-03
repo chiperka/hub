@@ -37,8 +37,10 @@ type Worker struct {
 	CompletedJobs int `json:"completed_jobs"`
 }
 
-const workerCols = `w.id,w.name,COALESCE(w.token_id,0),w.is_local,w.status,w.paused,w.hostname,w.version,w.concurrency,w.capacity,
-	w.max_containers,w.active_tests,w.current_run_id,w.created_at,w.registered_at,w.last_heartbeat,
+const workerBaseCols = `w.id,w.name,COALESCE(w.token_id,0),w.is_local,w.status,w.paused,w.hostname,w.version,w.concurrency,w.capacity,
+	w.max_containers,w.active_tests,w.current_run_id,w.created_at,w.registered_at,w.last_heartbeat`
+
+const workerCols = workerBaseCols + `,
 	(SELECT COUNT(*) FROM jobs j WHERE j.worker_id=w.id AND j.status IN ('claimed','running')),
 	COALESCE((SELECT SUM(weight) FROM jobs j WHERE j.worker_id=w.id AND j.status IN ('claimed','running')),0),
 	(SELECT COUNT(*) FROM jobs j WHERE j.worker_id=w.id AND j.status='completed')`
@@ -75,8 +77,11 @@ func (s *Store) GetWorker(ctx context.Context, id string) (*Worker, error) {
 	return scanWorker(s.db.QueryRowContext(ctx, `SELECT `+workerCols+` FROM workers w WHERE w.id=?`, id))
 }
 
+// GetWorkerByToken authenticates every worker request, so it leaves out the
+// job counts (RunningJobs, UsedWeight, CompletedJobs stay 0): counting a
+// worker's jobs read the whole job history and took ~140 ms per request.
 func (s *Store) GetWorkerByToken(ctx context.Context, tokenID int64) (*Worker, error) {
-	return scanWorker(s.db.QueryRowContext(ctx, `SELECT `+workerCols+` FROM workers w WHERE w.token_id=?`, tokenID))
+	return scanWorker(s.db.QueryRowContext(ctx, `SELECT `+workerBaseCols+`,0,0,0 FROM workers w WHERE w.token_id=?`, tokenID))
 }
 
 // JoinedWorkerPrefix marks the IDs of workers that registered themselves with
