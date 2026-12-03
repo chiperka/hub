@@ -679,21 +679,45 @@ func (a *Autoscaler) create(ctx context.Context, id string) {
 	var inst *Instance
 	var lastErr error
 	started := time.Now()
+	// Spot is tried on every type and location first; on-demand only when
+	// none of them has spot capacity, so one full zone doesn't cost on-demand.
+	markets := []bool{false}
+	if st.AWSSpot && p.Name() == "aws" {
+		markets = []bool{true}
+		if st.AWSSpotToOnDemand {
+			markets = append(markets, false)
+		}
+	}
 try:
-	for _, typ := range ps.Types {
-		for _, loc := range ps.Locations {
-			inst, lastErr = p.Create(ctx, CreateRequest{
-				Name: id, Type: typ, Location: loc, Image: st.ServerImage, UserData: ud, DiskGB: st.DiskGB, Labels: labels,
-				Spot: st.AWSSpot && p.Name() == "aws", SpotFallback: st.AWSSpotToOnDemand,
-			})
-			if lastErr == nil {
+	for i, spot := range markets {
+		kind := ""
+		if spot {
+			kind = " (spot)"
+		}
+	market:
+		for _, typ := range ps.Types {
+			for _, loc := range ps.Locations {
+				inst, lastErr = p.Create(ctx, CreateRequest{
+					Name: id, Type: typ, Location: loc, Image: st.ServerImage, UserData: ud, DiskGB: st.DiskGB, Labels: labels,
+					Spot: spot,
+				})
+				if lastErr == nil {
+					break try
+				}
+				if errors.Is(lastErr, ErrUnavailable) {
+					a.event(ctx, id, "provider", fmt.Sprintf("%s%s in %s not available, trying the next option", typ, kind, loc), errData(lastErr))
+					continue
+				}
+				// A spot quota (e.g. MaxSpotInstanceCountExceeded) doesn't stop on-demand.
+				if spot && errors.Is(lastErr, ErrQuota) && i+1 < len(markets) {
+					a.event(ctx, id, "provider", fmt.Sprintf("%s%s in %s refused by a quota", typ, kind, loc), errData(lastErr))
+					break market
+				}
 				break try
 			}
-			if errors.Is(lastErr, ErrUnavailable) {
-				a.event(ctx, id, "provider", fmt.Sprintf("%s in %s not available, trying the next option", typ, loc), errData(lastErr))
-				continue
-			}
-			break try
+		}
+		if i+1 < len(markets) {
+			a.event(ctx, id, "provider", "no spot capacity for any configured type and location, starting on-demand", errData(lastErr))
 		}
 	}
 	if lastErr != nil {

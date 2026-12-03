@@ -24,6 +24,8 @@ type fakeProvider struct {
 	seq         int
 	unavailable map[string]bool
 	quota       bool
+	noSpot      map[string]bool // "type/location" pairs without spot capacity
+	spotQuota   bool
 	deleteErr   error
 	hidden      map[string]bool // created but not yet listed (eventual consistency)
 	priceErr    error
@@ -32,7 +34,7 @@ type fakeProvider struct {
 }
 
 func newFake(name string) *fakeProvider {
-	return &fakeProvider{name: name, instances: map[string]*Instance{}, unavailable: map[string]bool{}}
+	return &fakeProvider{name: name, instances: map[string]*Instance{}, unavailable: map[string]bool{}, noSpot: map[string]bool{}}
 }
 
 func (f *fakeProvider) Name() string { return f.name }
@@ -50,8 +52,11 @@ func (f *fakeProvider) Create(_ context.Context, r CreateRequest) (*Instance, er
 	if f.quota {
 		return nil, fmt.Errorf("limit: %w", ErrQuota)
 	}
-	if f.unavailable[r.Type+"/"+r.Location] {
+	if f.unavailable[r.Type+"/"+r.Location] || (r.Spot && f.noSpot[r.Type+"/"+r.Location]) {
 		return nil, fmt.Errorf("%s/%s: %w", r.Type, r.Location, ErrUnavailable)
+	}
+	if r.Spot && f.spotQuota {
+		return nil, fmt.Errorf("spot limit: %w", ErrQuota)
 	}
 	f.seq++
 	f.created = append(f.created, r)
@@ -121,15 +126,20 @@ type env struct {
 
 func newEnv(t *testing.T, mutate func(*Settings)) *env {
 	t.Helper()
+	return newProviderEnv(t, "hetzner", mutate)
+}
+
+func newProviderEnv(t *testing.T, provider string, mutate func(*Settings)) *env {
+	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "hub.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	e := &env{t: t, st: st, p: newFake("hetzner")}
+	e := &env{t: t, st: st, p: newFake(provider)}
 	ctx := context.Background()
-	a, err := New(ctx, Config{DataDir: dir, HubAddr: "127.0.0.1:1", WorkerImage: "w:1", Providers: map[string]Provider{"hetzner": e.p}},
+	a, err := New(ctx, Config{DataDir: dir, HubAddr: "127.0.0.1:1", WorkerImage: "w:1", Providers: map[string]Provider{provider: e.p}},
 		st, Hooks{RemoveWorker: func(id, _ string) { e.removed = append(e.removed, id); st.DeleteWorker(ctx, id) }})
 	if err != nil {
 		t.Fatal(err)
@@ -273,6 +283,77 @@ func TestFallbackToNextTypeAndLocation(t *testing.T) {
 	ev, _ := e.st.ListCloudEvents(context.Background(), store.CloudEventFilter{Kind: "provider"})
 	if len(ev) != 2 {
 		t.Fatalf("want 2 'not available' events, got %d", len(ev))
+	}
+}
+
+func awsSpotEnv(t *testing.T, fallback bool) *env {
+	return newProviderEnv(t, "aws", func(s *Settings) {
+		s.Provider = "aws"
+		s.AWS.Types = []string{"m7a.4xlarge", "m5.4xlarge"}
+		s.AWS.Locations = []string{"eu-north-1a", "eu-north-1b"}
+		s.AWSSpot = true
+		s.AWSSpotToOnDemand = fallback
+	})
+}
+
+func TestSpotTriesEveryLocationBeforeOnDemand(t *testing.T) {
+	e := awsSpotEnv(t, true)
+	e.p.noSpot["m7a.4xlarge/eu-north-1a"] = true
+	if _, err := e.a.Launch(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	e.wait()
+	s := e.active()
+	if len(s) != 1 || s[0].Type != "m7a.4xlarge" || s[0].Location != "eu-north-1b" || !s[0].Spot {
+		t.Fatalf("want spot m7a.4xlarge in eu-north-1b, got %+v", s)
+	}
+}
+
+func TestOnDemandOnlyWhenNoSpotAnywhere(t *testing.T) {
+	e := awsSpotEnv(t, true)
+	for _, k := range []string{"m7a.4xlarge/eu-north-1a", "m7a.4xlarge/eu-north-1b", "m5.4xlarge/eu-north-1a", "m5.4xlarge/eu-north-1b"} {
+		e.p.noSpot[k] = true
+	}
+	if _, err := e.a.Launch(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	e.wait()
+	s := e.active()
+	if len(s) != 1 || s[0].Type != "m7a.4xlarge" || s[0].Location != "eu-north-1a" || s[0].Spot {
+		t.Fatalf("want on-demand m7a.4xlarge in eu-north-1a, got %+v", s)
+	}
+	ev, _ := e.st.ListCloudEvents(context.Background(), store.CloudEventFilter{Kind: "provider"})
+	if len(ev) != 5 {
+		t.Fatalf("want 4 'not available' events and 1 on-demand event, got %d", len(ev))
+	}
+}
+
+func TestSpotQuotaFallsBackToOnDemand(t *testing.T) {
+	e := awsSpotEnv(t, true)
+	e.p.spotQuota = true
+	if _, err := e.a.Launch(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	e.wait()
+	if s := e.active(); len(s) != 1 || s[0].Spot {
+		t.Fatalf("want one on-demand server, got %+v", s)
+	}
+}
+
+func TestNoSpotWithoutFallbackFails(t *testing.T) {
+	e := awsSpotEnv(t, false)
+	for _, k := range []string{"m7a.4xlarge/eu-north-1a", "m7a.4xlarge/eu-north-1b", "m5.4xlarge/eu-north-1a", "m5.4xlarge/eu-north-1b"} {
+		e.p.noSpot[k] = true
+	}
+	if _, err := e.a.Launch(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	e.wait()
+	if s := e.active(); len(s) != 0 {
+		t.Fatalf("want no server without on-demand fallback, got %+v", s)
+	}
+	if len(e.p.created) != 0 {
+		t.Fatalf("want no instance created, got %+v", e.p.created)
 	}
 }
 
