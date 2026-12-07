@@ -108,6 +108,8 @@ func main() {
 		os.Exit(1)
 	}
 
+	go watchCheckpoints(ctx, log, st)
+
 	// Cloud workers on demand: active only with provider credentials.
 	providers := cloudProviders()
 	// Cloud servers' tunnels end on a loopback listener that serves only the
@@ -171,4 +173,30 @@ func mapKeys[V any](m map[string]V) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// checkpointWatchEvery is how often the hub checks that its WAL still reaches
+// the database file.
+const checkpointWatchEvery = 5 * time.Minute
+
+// watchCheckpoints warns when a reader keeps the WAL from being checkpointed.
+// SQLite checkpoints on its own; this only makes a stuck checkpoint visible
+// before the WAL fills the disk, as it did in production with 12 GB a day.
+func watchCheckpoints(ctx context.Context, log *slog.Logger, st *store.Store) {
+	t := time.NewTicker(checkpointWatchEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		frames, done, err := st.Checkpoint(ctx)
+		switch {
+		case err != nil:
+			log.Warn("WAL checkpoint failed", "err", err)
+		case done < frames:
+			log.Warn("WAL checkpoint blocked by an open reader", "frames", frames, "checkpointed", done)
+		}
+	}
 }

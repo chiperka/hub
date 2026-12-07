@@ -174,7 +174,9 @@ CREATE TABLE IF NOT EXISTS run_snapshots (
 
 // Open opens (and migrates) the SQLite database at path.
 func Open(path string) (*Store, error) {
-	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)", path)
+	// journal_size_limit shrinks the WAL back to 64 MB after a checkpoint, so a
+	// burst of writes does not keep its disk space for good.
+	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(%d)", path, walSizeLimit)
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
@@ -212,6 +214,18 @@ func (s *Store) Close() error { return s.db.Close() }
 
 // Path is the database file; its WAL sits beside it with a -wal suffix.
 func (s *Store) Path() string { return s.path }
+
+const walSizeLimit = 64 << 20
+
+// Checkpoint copies the WAL into the database without waiting for anyone
+// (PRAGMA wal_checkpoint(PASSIVE)). It reports the WAL frames and how many of
+// them are in the database: fewer means a reader holds an old snapshot, and
+// while one does the WAL can only grow.
+func (s *Store) Checkpoint(ctx context.Context) (frames, checkpointed int, err error) {
+	var busy int
+	err = s.db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(PASSIVE)`).Scan(&busy, &frames, &checkpointed)
+	return frames, checkpointed, err
+}
 
 // DBStats reports the connection pool: WaitCount and WaitDuration show how
 // long callers queued for the single connection.
