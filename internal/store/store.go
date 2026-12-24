@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 	user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 	expires_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE TABLE IF NOT EXISTS tokens (
 	id           INTEGER PRIMARY KEY AUTOINCREMENT,
 	name         TEXT NOT NULL,
@@ -117,6 +118,8 @@ CREATE TABLE IF NOT EXISTS tests (
 	completed_at  INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_tests_run ON tests(run_id);
+-- Deleting a run cascades to tests once per suite; without the index each one scans all tests.
+CREATE INDEX IF NOT EXISTS idx_tests_suite ON tests(suite_id);
 CREATE TABLE IF NOT EXISTS jobs (
 	id               INTEGER PRIMARY KEY AUTOINCREMENT,
 	run_id           TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
