@@ -119,10 +119,11 @@ func TestTunnelForwardsWorkerTrafficToHub(t *testing.T) {
 	srv := startFakeSSHServer(t, hostSigner, hubSigner.PublicKey())
 
 	var booted, up atomic.Int32
+	ready := make(chan struct{}, 4)
 	tn := &tunnel{
 		serverID: "ci-test", addr: srv.ln.Addr().String(), hostKey: hostKey, signer: hubSigner,
 		hubAddr: hub.Listener.Addr().String(), logf: t.Logf,
-		onBoot: func() { booted.Add(1) }, onUp: func(bool) { up.Add(1) }, onDown: func(error) {},
+		onBoot: func() { booted.Add(1) }, onUp: func(bool) { up.Add(1); ready <- struct{}{} }, onDown: func(error) {},
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -134,6 +135,13 @@ func TestTunnelForwardsWorkerTrafficToHub(t *testing.T) {
 	case fl = <-srv.forwardLn:
 	case <-time.After(5 * time.Second):
 		t.Fatal("tunnel never asked the server to listen")
+	}
+	// The SSH client accepts forwarded connections only once Listen has returned,
+	// which is after the server started listening.
+	select {
+	case <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("tunnel never came up")
 	}
 	// The worker on the cloud server calls its loopback; it must land in the hub.
 	res, err := http.Get("http://" + fl.Addr().String() + "/api/workers/register")
