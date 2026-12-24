@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 )
 
@@ -123,61 +124,46 @@ func (s *Store) queryJobs(ctx context.Context, where string, args ...any) ([]Job
 	return out, rows.Err()
 }
 
+// claimScanLimit bounds the pending jobs one claim looks at.
+const claimScanLimit = 2000
+
+type claimCandidate struct {
+	id     int64
+	weight int
+}
+
 // ClaimJobs atomically assigns up to count pending jobs to the worker.
 //
-// Fair scheduling: jobs are interleaved across runs (the n-th job of every run
-// before the n+1-th of any), so a huge run cannot starve a small one. When
-// maxWeight > 0 only jobs fitting the remaining weight budget are taken; if that
-// yields nothing and the worker is idle, a single overweight job is claimed so
-// heavy tests still run (alone).
+// The run with the fewest pending jobs goes first (the older one on a tie), so a
+// small run does not wait for a huge one and a run close to its end finishes
+// instead of sharing the worker with a run that has just started. Other runs get
+// the capacity it leaves.
+//
+// When maxWeight > 0 only jobs fitting the remaining weight budget are taken. The
+// first job that does not fit gets a reservation (see backfillBudget), so lighter
+// jobs behind it cannot keep it waiting forever. A job heavier than the whole
+// worker is claimed alone once the worker is idle.
 func (s *Store) ClaimJobs(ctx context.Context, workerID string, count, maxWeight int, tokenFn func() string) ([]Job, error) {
 	var claimed []Job
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT id,weight FROM (
-				SELECT j.id,j.weight,j.run_id,ROW_NUMBER() OVER (PARTITION BY j.run_id ORDER BY j.id) rn
-				FROM jobs j JOIN runs r ON r.id=j.run_id
-				WHERE j.status='pending' AND r.snapshots_ready=1 AND r.cancelled=0
-			) ORDER BY rn, id LIMIT 500`)
-		if err != nil {
+		cands, err := claimCandidates(ctx, tx)
+		if err != nil || len(cands) == 0 {
 			return err
 		}
-		type cand struct {
-			id     int64
-			weight int
-		}
-		var cands []cand
-		for rows.Next() {
-			var c cand
-			rows.Scan(&c.id, &c.weight)
-			cands = append(cands, c)
-		}
-		rows.Close()
-		if len(cands) == 0 {
-			return nil
-		}
-
-		var picked []int64
-		budget := maxWeight
-		for _, c := range cands {
-			if len(picked) >= count {
-				break
+		var capacity int
+		var active []int
+		if maxWeight > 0 {
+			if capacity, active, err = workerLoad(ctx, tx, workerID); err != nil {
+				return err
 			}
-			if maxWeight > 0 {
-				if c.weight > budget {
-					continue
+			if capacity <= 0 { // the worker did not register its capacity
+				capacity = maxWeight
+				for _, w := range active {
+					capacity += w
 				}
-				budget -= c.weight
 			}
-			picked = append(picked, c.id)
 		}
-		if len(picked) == 0 {
-			var active int
-			tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE worker_id=? AND status IN ('claimed','running')`, workerID).Scan(&active)
-			if active > 0 {
-				return nil
-			}
-			picked = []int64{cands[0].id}
-		}
+		picked := pickJobs(cands, active, count, maxWeight, capacity)
 
 		now := Now()
 		for _, id := range picked {
@@ -194,6 +180,102 @@ func (s *Store) ClaimJobs(ctx context.Context, workerID string, count, maxWeight
 		return nil
 	})
 	return claimed, err
+}
+
+// claimCandidates lists pending jobs in the order they should run.
+func claimCandidates(ctx context.Context, tx *sql.Tx) ([]claimCandidate, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id,weight FROM (
+			SELECT j.id,j.weight,COUNT(*) OVER (PARTITION BY j.run_id) pending,MIN(j.id) OVER (PARTITION BY j.run_id) first_id
+			FROM jobs j JOIN runs r ON r.id=j.run_id
+			WHERE j.status='pending' AND r.snapshots_ready=1 AND r.cancelled=0
+		) ORDER BY pending, first_id, id LIMIT ?`, claimScanLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var cands []claimCandidate
+	for rows.Next() {
+		var c claimCandidate
+		if err := rows.Scan(&c.id, &c.weight); err != nil {
+			return nil, err
+		}
+		cands = append(cands, c)
+	}
+	return cands, rows.Err()
+}
+
+// workerLoad returns the worker's registered capacity and the weights of its
+// active jobs, the longest running first.
+func workerLoad(ctx context.Context, tx *sql.Tx, workerID string) (capacity int, active []int, err error) {
+	if err := tx.QueryRowContext(ctx, `SELECT capacity FROM workers WHERE id=?`, workerID).Scan(&capacity); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT weight FROM jobs WHERE worker_id=? AND status IN ('claimed','running') ORDER BY claimed_at,id`, workerID)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var w int
+		if err := rows.Scan(&w); err != nil {
+			return 0, nil, err
+		}
+		active = append(active, w)
+	}
+	return capacity, active, rows.Err()
+}
+
+// pickJobs chooses up to count candidates for a worker with free weight left out
+// of capacity; free 0 means no weight limit. active holds the weights of its
+// running jobs, the longest running first.
+func pickJobs(cands []claimCandidate, active []int, count, free, capacity int) []int64 {
+	var picked []int64
+	limited, reserved := free > 0, false
+	backfill := 0
+	load := append([]int(nil), active...)
+	for _, c := range cands {
+		if len(picked) >= count {
+			break
+		}
+		if limited {
+			if c.weight > free {
+				if !reserved {
+					if len(load) == 0 {
+						return []int64{c.id} // heavier than the worker: runs alone
+					}
+					reserved, backfill = true, backfillBudget(load, c.weight, capacity)
+				}
+				continue
+			}
+			if reserved {
+				if c.weight > backfill {
+					continue
+				}
+				backfill -= c.weight
+			}
+			free -= c.weight
+			load = append(load, c.weight)
+		}
+		picked = append(picked, c.id)
+	}
+	return picked
+}
+
+// backfillBudget returns the weight that jobs behind a waiting one may take
+// without delaying it. The waiting job starts when enough of the longest running
+// jobs finish; the budget is what stays free beside it at that moment.
+func backfillBudget(load []int, waiting, capacity int) int {
+	used := 0
+	for _, w := range load {
+		used += w
+	}
+	for _, w := range load {
+		if used+waiting <= capacity {
+			break
+		}
+		used -= w
+	}
+	return max(capacity-used-waiting, 0)
 }
 
 // AckJobs moves claimed jobs to running and marks their tests as running.
