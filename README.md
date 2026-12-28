@@ -166,7 +166,7 @@ chiperka-worker ◀── claim, progress, results ──▶ │ SQLite+files �
 - **Test compilation.** Each test is compiled into the job DAG that workers execute. The steps are services, setup, execution, teardown, hooks, assertions and artifact upload.
 - **Queue.** The run with the fewest tests left goes first, so a small run doesn't wait for a large one and a run close to its end finishes; other runs fill the capacity it leaves. Jobs are scheduled by the weight capacity each worker reports, a heavy test that doesn't fit yet keeps its place ahead of lighter ones, and jobs are handed out via long-polling.
 - **Recovery:**
-  - Unacknowledged claims return to the queue.
+  - Unacknowledged claims return to the queue with the worker's next claim, or after a minute.
   - Workers that stop sending heartbeats are marked offline, and their jobs are retried.
   - Infrastructure errors are retried up to twice.
   - Stopping a run cancels its jobs on the workers too.

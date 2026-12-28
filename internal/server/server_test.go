@@ -405,3 +405,60 @@ func TestPausedWorkerClaimWaits(t *testing.T) {
 		t.Fatalf("unpause must wake the claim, took %s", d)
 	}
 }
+
+// A worker drops its open claim when one of its tests finishes. When the hub had
+// already assigned a job by then, the answer is lost and nobody runs the job.
+// The worker's next claim must free it at once, also for the other workers.
+func TestNextClaimFreesJobsOfLostOne(t *testing.T) {
+	h := newHarness(t)
+	type worker struct{ id, token string }
+	register := func(name string) worker {
+		var prov struct{ Token string }
+		h.do("POST", "/api/workers", "", map[string]string{"name": name}, &prov)
+		var reg struct {
+			WorkerID string `json:"worker_id"`
+		}
+		h.do("POST", "/api/workers/register", prov.Token, map[string]any{"hostname": name, "concurrency": 1, "capacity": 4}, &reg)
+		return worker{reg.WorkerID, prov.Token}
+	}
+	type claimed struct {
+		Jobs []struct {
+			ID string `json:"job_id"`
+		}
+	}
+	claim := func(w worker, timeoutMs int) (out claimed) {
+		h.do("POST", "/api/jobs/claim", w.token, map[string]any{"worker_id": w.id, "count": 1, "timeout_ms": timeoutMs, "available_capacity": 4}, &out)
+		return out
+	}
+	a, b := register("a"), register("b")
+	var req map[string]any
+	json.Unmarshal([]byte(suiteJSON), &req)
+	h.do("POST", "/api/runs", "", req, nil)
+
+	lost := claim(a, 200) // never acknowledged
+	if len(lost.Jobs) != 1 {
+		t.Fatalf("first claim got %d jobs", len(lost.Jobs))
+	}
+	waiting := make(chan claimed, 1)
+	go func() { waiting <- claim(b, 5000) }()
+	time.Sleep(100 * time.Millisecond)
+
+	// a is paused, so its next claim gets nothing and the job goes to b, which already waits.
+	h.do("POST", "/api/workers/"+a.id+"/pause", "", nil, nil)
+	start := time.Now()
+	if got := claim(a, 100); len(got.Jobs) != 0 {
+		t.Fatal("a paused worker got a job")
+	}
+	if got := <-waiting; len(got.Jobs) != 1 || got.Jobs[0].ID != lost.Jobs[0].ID {
+		t.Fatalf("the waiting worker got %+v, want the lost job", got)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("the lost job waited %s", d)
+	}
+
+	// Acknowledged jobs run; another claim must leave them alone.
+	h.do("POST", "/api/jobs/ack", b.token, map[string]any{"worker_id": b.id, "job_ids": []string{lost.Jobs[0].ID}}, nil)
+	if got := claim(b, 100); len(got.Jobs) != 0 {
+		t.Fatalf("a running job was handed out again")
+	}
+}

@@ -169,6 +169,11 @@ func (s *Server) handleJobClaim(w http.ResponseWriter, r *http.Request) {
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
 
+	// A worker acknowledges what it got before it claims again, so whatever it has
+	// left unacknowledged was lost on the way: it drops its open claim when one of
+	// its tests finishes, sometimes just as the hub answers it.
+	s.releaseLostClaims(r.Context(), wk.ID)
+
 	for {
 		wake := s.notifier.Wait()
 		// A paused worker waits like one facing an empty queue (unpausing wakes it):
@@ -194,6 +199,10 @@ func (s *Server) handleJobClaim(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if len(jobs) > 0 {
+			if r.Context().Err() != nil { // the worker left meanwhile
+				s.releaseLostClaims(context.WithoutCancel(r.Context()), wk.ID)
+				return
+			}
 			out := make([]*compile.Job, 0, len(jobs))
 			for _, j := range jobs {
 				var cj compile.Job
@@ -222,6 +231,22 @@ func (s *Server) handleJobClaim(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		}
+	}
+}
+
+// releaseLostClaims returns jobs the worker never got to the queue and wakes the waiting claims.
+func (s *Server) releaseLostClaims(ctx context.Context, workerID string) {
+	n, err := s.store.ReleaseUnackedClaims(ctx, workerID)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.log.Error("releasing lost claims failed", "worker", workerID, "err", err)
+		}
+		return
+	}
+	if n > 0 {
+		s.log.Info("requeued jobs of a lost claim", "worker", workerID, "count", n)
+		s.notifier.Notify()
+		s.changed("queue")
 	}
 }
 

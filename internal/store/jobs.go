@@ -411,6 +411,16 @@ func (s *Store) ResetStaleClaims(ctx context.Context, before int64) (int64, erro
 	return res.RowsAffected()
 }
 
+// ReleaseUnackedClaims returns the jobs the worker claimed but did not acknowledge to the queue.
+func (s *Store) ReleaseUnackedClaims(ctx context.Context, workerID string) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE jobs SET status=?,worker_id='',token='',claimed_at=0 WHERE worker_id=? AND status=?`,
+		JobPending, workerID, JobClaimed)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // StaleRunningJobs returns running jobs with no sign of life since `before`.
 func (s *Store) StaleRunningJobs(ctx context.Context, before int64) ([]Job, error) {
 	return s.queryJobs(ctx, ` WHERE j.status=? AND j.last_progress_at<?`, JobRunning, before)
