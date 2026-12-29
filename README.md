@@ -153,7 +153,17 @@ Everything else is set in the UI under **Cloud → Settings**, at runtime: the p
 - Every server powers itself off after 5 hours. AWS then terminates it.
 - `chiperka-hub cloud janitor` deletes servers older than 5 hours even when the hub is down. Run it on a schedule.
 
-**Server image.** Servers boot from a prepared image with Docker, the worker and your test images, so they start in about a minute. Without an image they install Docker on first boot, which is slower. Build and refresh the image on a schedule:
+**Server image.** Servers boot from a prepared image with Docker, the worker and your test images, so they start in about a minute. Without an image they install Docker on first boot, which is slower.
+
+The hub can build the image itself, under Cloud → Server image. Everything there is off until you switch it on:
+
+- **A build** starts a server that pulls the worker and the test images, saves its disk as an image and starts a second server from it. Only an image whose server signed in with every container image present is used. If anything fails, servers keep starting as they did.
+- **What goes in** are the images of each project's default branch, at the latest commit CI built them for. Private ones need the project connected to GitLab and its registry (project → Settings).
+- **Nightly builds** wait until no tests run and skip nights when nothing changed; after a week the image is rebuilt anyway.
+- **Going back** is one switch. If a server cannot start from the image, the hub starts it without the image.
+- The two newest images are kept. Builds count towards the budget; storing the images is billed by the provider and is not in the hub's costs.
+
+Without the hub, build and refresh the image on a schedule of your own (such an image is used whenever the hub's is not):
 
 ```bash
 chiperka-hub cloud build-image --provider hetzner --image registry.example.com/app:master-php

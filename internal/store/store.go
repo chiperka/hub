@@ -195,6 +195,8 @@ func Open(path string) (*Store, error) {
 	// Columns added after a table was first created; CREATE TABLE IF NOT EXISTS skips them.
 	for _, c := range []struct{ table, column, def string }{
 		{"cloud_servers", "price_unknown", "INTEGER NOT NULL DEFAULT 0"},
+		{"cloud_servers", "purpose", "TEXT NOT NULL DEFAULT ''"},
+		{"cloud_servers", "image", "TEXT NOT NULL DEFAULT ''"},
 		{"projects", "config", "TEXT NOT NULL DEFAULT ''"},
 		{"projects", "secrets", "TEXT NOT NULL DEFAULT ''"},
 		{"runs", "branch", "TEXT NOT NULL DEFAULT ''"},

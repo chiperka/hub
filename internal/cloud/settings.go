@@ -65,6 +65,13 @@ type Settings struct {
 	WorkerImage    string `json:"worker_image"` // empty = the hub's CHIPERKA_WORKER_IMAGE
 	ServerImage    string `json:"server_image"` // provider image ID; empty = newest prepared image
 
+	// ImageUse starts servers from the newest image the hub built and checked;
+	// off = as if the hub built none. ServerImage, when set, wins.
+	ImageUse bool `json:"image_use"`
+	// ImageAuto rebuilds the image at night when its content changed.
+	ImageAuto    bool   `json:"image_auto"`
+	ImageBuildAt string `json:"image_build_at"` // "02:00", hub local time
+
 	SSHAllowCIDR string `json:"ssh_allow_cidr"` // public IP of the hub, e.g. "203.0.113.7/32"
 }
 
@@ -98,6 +105,7 @@ func DefaultSettings() Settings {
 		AWSSpotToOnDemand: true,
 		DiskGB:            60,
 		WorkerConcurrency: 8,
+		ImageBuildAt:      "02:00",
 	}
 }
 
@@ -252,6 +260,9 @@ func (s *Settings) Validate() []string {
 		if w.Servers < 0 || len(w.Days) == 0 {
 			add("warm pool row %d: pick days and a server count", i+1)
 		}
+	}
+	if _, err := time.Parse("15:04", s.ImageBuildAt); err != nil {
+		add("the time of the nightly image build must look like 02:00")
 	}
 	if s.SSHAllowCIDR != "" {
 		if _, _, err := net.ParseCIDR(s.SSHAllowCIDR); err != nil {

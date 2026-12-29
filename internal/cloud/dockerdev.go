@@ -3,11 +3,14 @@ package cloud
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -20,6 +23,9 @@ import (
 type DockerDev struct {
 	As     string // provider it impersonates: "hetzner" or "aws"
 	HubURL string // how containers reach the hub, e.g. http://host.docker.internal:8080
+
+	mu     sync.Mutex
+	images map[string][]Image
 }
 
 func (d *DockerDev) Name() string { return d.As }
@@ -74,6 +80,9 @@ func workerEnv(userData string) (map[string]string, error) {
 }
 
 func (d *DockerDev) Create(ctx context.Context, r CreateRequest) (*Instance, error) {
+	if r.StopOnShutdown {
+		return d.createBuilder(ctx, r)
+	}
 	env, err := workerEnv(r.UserData)
 	if err != nil {
 		return nil, err
@@ -96,7 +105,7 @@ func (d *DockerDev) Create(ctx context.Context, r CreateRequest) (*Instance, err
 	if err != nil {
 		return nil, err
 	}
-	return &Instance{ID: id[:12], Name: r.Name, Type: r.Type, Location: r.Location, State: StateRunning, CreatedAt: created, Labels: r.Labels}, nil
+	return &Instance{ID: id[:12], Name: r.Name, Type: r.Type, Location: r.Location, State: StateRunning, CreatedAt: created, Labels: r.Labels, Image: cmp.Or(r.Image, "local")}, nil
 }
 
 func (d *DockerDev) Delete(ctx context.Context, id string) error {
@@ -154,8 +163,50 @@ func (d *DockerDev) HourlyPrice(context.Context, string, string, bool) (float64,
 func (d *DockerDev) ValidateType(context.Context, string) error  { return nil }
 func (d *DockerDev) BaseImage(context.Context) (string, error)   { return "local", nil }
 func (d *DockerDev) LatestImage(context.Context) (*Image, error) { return nil, nil }
-func (d *DockerDev) ListImages(context.Context) ([]Image, error) { return nil, nil }
-func (d *DockerDev) CreateImage(context.Context, string, string) (*Image, error) {
-	return nil, fmt.Errorf("not supported by the Docker dev provider")
+
+// Images exist only by name: they show the build, a server started from one is
+// the same container as without it.
+func (d *DockerDev) ListImages(_ context.Context, kind string) ([]Image, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]Image(nil), d.images[kind]...), nil
 }
-func (d *DockerDev) DeleteImage(context.Context, string) error { return nil }
+
+func (d *DockerDev) CreateImage(ctx context.Context, _, name, kind string) (*Image, error) {
+	sleep(ctx, 5*time.Second)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	img := Image{ID: "dev-" + randHex(4), Name: name, CreatedAt: time.Now(), SizeGB: DefaultImageDiskGB}
+	if d.images == nil {
+		d.images = map[string][]Image{}
+	}
+	d.images[kind] = append([]Image{img}, d.images[kind]...)
+	return &img, nil
+}
+
+func (d *DockerDev) DeleteImage(_ context.Context, id string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for kind, list := range d.images {
+		d.images[kind] = slices.DeleteFunc(list, func(i Image) bool { return i.ID == id })
+	}
+	return nil
+}
+
+// ImageReport replaces reading it over SSH: containers have no SSH server.
+func (d *DockerDev) ImageReport(context.Context, string) (string, error) { return "ok local\n", nil }
+
+// createBuilder stands in for the server an image is made from: it powers off soon.
+func (d *DockerDev) createBuilder(ctx context.Context, r CreateRequest) (*Instance, error) {
+	created := time.Now()
+	args := []string{"run", "-d", "--name", "cloud-dev-" + r.Name, "--label", "chiperka-name=" + r.Name,
+		"--label", "chiperka-type=" + r.Type, "--label", "chiperka-location=" + r.Location}
+	for k, v := range r.Labels {
+		args = append(args, "--label", k+"="+v)
+	}
+	id, err := d.docker(ctx, append(args, "alpine:latest", "sleep", "10")...)
+	if err != nil {
+		return nil, err
+	}
+	return &Instance{ID: id[:12], Name: r.Name, Type: r.Type, Location: r.Location, State: StateRunning, CreatedAt: created, Labels: r.Labels, Image: "local"}, nil
+}

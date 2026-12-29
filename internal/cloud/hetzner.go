@@ -287,6 +287,7 @@ func (h *Hetzner) Create(ctx context.Context, r CreateRequest) (*Instance, error
 		return nil, err
 	}
 	in := out.Server.instance()
+	in.Image = image
 	return &in, nil
 }
 
@@ -385,11 +386,11 @@ func (i hcImage) image() Image {
 	return Image{ID: strconv.FormatInt(i.ID, 10), Name: i.Description, CreatedAt: t, SizeGB: i.ImageSize}
 }
 
-func (h *Hetzner) ListImages(ctx context.Context) ([]Image, error) {
+func (h *Hetzner) ListImages(ctx context.Context, kind string) ([]Image, error) {
 	var res struct {
 		Images []hcImage `json:"images"`
 	}
-	path := "/images?type=snapshot&sort=created:desc&per_page=50&label_selector=" + labelSelector(map[string]string{LabelImage: ImageKind})
+	path := "/images?type=snapshot&sort=created:desc&per_page=50&label_selector=" + labelSelector(map[string]string{LabelImage: kind})
 	if err := h.do(ctx, "GET", path, nil, &res); err != nil {
 		return nil, err
 	}
@@ -403,14 +404,14 @@ func (h *Hetzner) ListImages(ctx context.Context) ([]Image, error) {
 }
 
 func (h *Hetzner) LatestImage(ctx context.Context) (*Image, error) {
-	imgs, err := h.ListImages(ctx)
+	imgs, err := h.ListImages(ctx, ImageKind)
 	if err != nil || len(imgs) == 0 {
 		return nil, err
 	}
 	return &imgs[0], nil
 }
 
-func (h *Hetzner) CreateImage(ctx context.Context, instanceID, name string) (*Image, error) {
+func (h *Hetzner) CreateImage(ctx context.Context, instanceID, name, kind string) (*Image, error) {
 	var res struct {
 		Image  hcImage `json:"image"`
 		Action struct {
@@ -418,7 +419,7 @@ func (h *Hetzner) CreateImage(ctx context.Context, instanceID, name string) (*Im
 		} `json:"action"`
 	}
 	err := h.do(ctx, "POST", "/servers/"+instanceID+"/actions/create_image", map[string]any{
-		"type": "snapshot", "description": name, "labels": map[string]string{LabelManaged: "true", LabelImage: ImageKind},
+		"type": "snapshot", "description": name, "labels": map[string]string{LabelManaged: "true", LabelImage: kind},
 	}, &res)
 	if err != nil {
 		return nil, err

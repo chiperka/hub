@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -31,10 +32,13 @@ type fakeProvider struct {
 	priceErr    error
 	deleted     []string
 	created     []CreateRequest
+	images      map[string][]Image // by kind
+	report      string
+	badImage    string // starting from it fails
 }
 
 func newFake(name string) *fakeProvider {
-	return &fakeProvider{name: name, instances: map[string]*Instance{}, unavailable: map[string]bool{}, noSpot: map[string]bool{}}
+	return &fakeProvider{name: name, instances: map[string]*Instance{}, unavailable: map[string]bool{}, noSpot: map[string]bool{}, images: map[string][]Image{}}
 }
 
 func (f *fakeProvider) Name() string { return f.name }
@@ -58,10 +62,16 @@ func (f *fakeProvider) Create(_ context.Context, r CreateRequest) (*Instance, er
 	if r.Spot && f.spotQuota {
 		return nil, fmt.Errorf("spot limit: %w", ErrQuota)
 	}
+	if r.Image != "" && r.Image == f.badImage {
+		return nil, fmt.Errorf("image %s does not exist", r.Image)
+	}
 	f.seq++
 	f.created = append(f.created, r)
 	in := &Instance{ID: fmt.Sprint(f.seq), Name: r.Name, Type: r.Type, Location: r.Location, State: StateRunning,
-		Spot: r.Spot, CreatedAt: time.Now(), Labels: r.Labels}
+		Spot: r.Spot, CreatedAt: time.Now(), Labels: r.Labels, Image: r.Image}
+	if r.StopOnShutdown {
+		in.State = StateStopped
+	}
 	f.instances[in.ID] = in
 	cp := *in
 	return &cp, nil
@@ -103,11 +113,28 @@ func (f *fakeProvider) ValidateType(_ context.Context, t string) error {
 }
 func (f *fakeProvider) BaseImage(context.Context) (string, error)   { return "ubuntu-24.04", nil }
 func (f *fakeProvider) LatestImage(context.Context) (*Image, error) { return nil, nil }
-func (f *fakeProvider) ListImages(context.Context) ([]Image, error) { return nil, nil }
-func (f *fakeProvider) DeleteImage(context.Context, string) error   { return nil }
-func (f *fakeProvider) CreateImage(context.Context, string, string) (*Image, error) {
-	return &Image{ID: "img"}, nil
+func (f *fakeProvider) ListImages(_ context.Context, kind string) ([]Image, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]Image(nil), f.images[kind]...), nil
 }
+func (f *fakeProvider) DeleteImage(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for k, l := range f.images {
+		f.images[k] = slices.DeleteFunc(l, func(i Image) bool { return i.ID == id })
+	}
+	return nil
+}
+func (f *fakeProvider) CreateImage(_ context.Context, _, name, kind string) (*Image, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.seq++
+	img := Image{ID: fmt.Sprintf("img-%d", f.seq), Name: name, CreatedAt: time.Now(), SizeGB: 30}
+	f.images[kind] = append([]Image{img}, f.images[kind]...)
+	return &img, nil
+}
+func (f *fakeProvider) ImageReport(context.Context, string) (string, error) { return f.report, nil }
 
 func (f *fakeProvider) count() int {
 	f.mu.Lock()
@@ -990,7 +1017,7 @@ func TestLifetimeMustEndBeforeSelfDestruct(t *testing.T) {
 }
 
 func TestImageScriptRemovesRegistryPassword(t *testing.T) {
-	ud, _ := ImageUserData{WorkerImage: "w", Registry: "r", RegistryUser: "u", RegistryPassword: "secret"}.Render()
+	ud, _ := ImageUserData{WorkerImage: "w", Logins: []ImageLogin{{Host: "r", User: "u", Password: "secret"}}}.Render()
 	if !strings.Contains(ud, `rm -f "$0"`) {
 		t.Fatal("the build script with the registry password must delete itself before the snapshot")
 	}

@@ -538,6 +538,7 @@ func (a *AWS) Create(ctx context.Context, r CreateRequest) (*Instance, error) {
 		return nil, fmt.Errorf("aws: RunInstances returned no instance")
 	}
 	in := awsInstance(&res.Instances[0])
+	in.Image = image
 	return &in, nil
 }
 
@@ -774,14 +775,14 @@ func (a *AWS) BaseImage(ctx context.Context) (string, error) {
 	return id, nil
 }
 
-func (a *AWS) ListImages(ctx context.Context) ([]Image, error) {
+func (a *AWS) ListImages(ctx context.Context, kind string) ([]Image, error) {
 	c, err := a.ec2(ctx)
 	if err != nil {
 		return nil, err
 	}
 	res, err := c.DescribeImages(ctx, &ec2.DescribeImagesInput{
 		Owners:  []string{"self"},
-		Filters: []types.Filter{tagFilter(LabelImage, ImageKind), filter("state", "available")},
+		Filters: []types.Filter{tagFilter(LabelImage, kind), filter("state", "available")},
 	})
 	if err != nil {
 		return nil, awsError("describe images", err)
@@ -795,19 +796,19 @@ func (a *AWS) ListImages(ctx context.Context) ([]Image, error) {
 }
 
 func (a *AWS) LatestImage(ctx context.Context) (*Image, error) {
-	imgs, err := a.ListImages(ctx)
+	imgs, err := a.ListImages(ctx, ImageKind)
 	if err != nil || len(imgs) == 0 {
 		return nil, err
 	}
 	return &imgs[0], nil
 }
 
-func (a *AWS) CreateImage(ctx context.Context, instanceID, name string) (*Image, error) {
+func (a *AWS) CreateImage(ctx context.Context, instanceID, name, kind string) (*Image, error) {
 	c, err := a.ec2(ctx)
 	if err != nil {
 		return nil, err
 	}
-	tags := awsTags(map[string]string{LabelManaged: "true", LabelImage: ImageKind, "Name": name})
+	tags := awsTags(map[string]string{LabelManaged: "true", LabelImage: kind, "Name": name})
 	res, err := c.CreateImage(ctx, &ec2.CreateImageInput{
 		InstanceId: aws.String(instanceID),
 		Name:       aws.String(name),

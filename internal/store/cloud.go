@@ -18,6 +18,12 @@ const (
 	CloudFailed    = "failed"
 )
 
+// Purposes of servers that are not there to run tests.
+const (
+	CloudPurposeBuild = "build" // an image is made from it
+	CloudPurposeCheck = "check" // tries out a new image
+)
+
 // CloudWorkerPrefix marks workers that run on autoscaled cloud servers.
 const CloudWorkerPrefix = "wc-"
 
@@ -49,7 +55,9 @@ CREATE TABLE IF NOT EXISTS cloud_servers (
 	idle_since          INTEGER NOT NULL DEFAULT 0,
 	drain_at            INTEGER NOT NULL DEFAULT 0,
 	deleted_at          INTEGER NOT NULL DEFAULT 0,
-	completed_jobs      INTEGER NOT NULL DEFAULT 0
+	completed_jobs      INTEGER NOT NULL DEFAULT 0,
+	purpose             TEXT NOT NULL DEFAULT '',
+	image               TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_cloud_servers_status ON cloud_servers(status);
 CREATE INDEX IF NOT EXISTS idx_cloud_servers_created ON cloud_servers(created_at DESC);
@@ -62,6 +70,22 @@ CREATE TABLE IF NOT EXISTS cloud_events (
 	data      TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_cloud_events_ts ON cloud_events(ts DESC);
+CREATE TABLE IF NOT EXISTS cloud_images (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	provider    TEXT NOT NULL,
+	status      TEXT NOT NULL,
+	trigger     TEXT NOT NULL DEFAULT '',
+	name        TEXT NOT NULL DEFAULT '',
+	image_id    TEXT NOT NULL DEFAULT '',
+	size_gb     REAL NOT NULL DEFAULT 0,
+	contents    TEXT NOT NULL DEFAULT '',
+	digest      TEXT NOT NULL DEFAULT '',
+	log         TEXT NOT NULL DEFAULT '',
+	error       TEXT NOT NULL DEFAULT '',
+	start_ms    INTEGER NOT NULL DEFAULT 0,
+	created_at  INTEGER NOT NULL,
+	finished_at INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS cloud_samples (
 	ts      INTEGER PRIMARY KEY,
 	queue   INTEGER NOT NULL,
@@ -97,18 +121,20 @@ type CloudServer struct {
 	DrainAt           int64   `json:"drain_at"`
 	DeletedAt         int64   `json:"deleted_at"`
 	CompletedJobs     int     `json:"completed_jobs"` // kept when the worker is removed
+	Purpose           string  `json:"purpose"`        // "" = runs tests
+	Image             string  `json:"image"`          // what the server started from
 }
 
 // Active reports whether the server still exists (or is about to) at the provider.
 func (c *CloudServer) Active() bool { return c.Status != CloudDeleted && c.Status != CloudFailed }
 
 const cloudCols = `id,provider,provider_id,type,location,spot,public_ip,status,reason,end_reason,worker_id,host_key,hourly_price,price_unknown,currency,
-	manual,hold_until,created_at,provider_created_at,boot_at,tunnel_at,worker_at,first_test_at,idle_since,drain_at,deleted_at,completed_jobs`
+	manual,hold_until,created_at,provider_created_at,boot_at,tunnel_at,worker_at,first_test_at,idle_since,drain_at,deleted_at,completed_jobs,purpose,image`
 
 func (c *CloudServer) fields() []any {
 	return []any{&c.ID, &c.Provider, &c.ProviderID, &c.Type, &c.Location, &c.Spot, &c.PublicIP, &c.Status, &c.Reason, &c.EndReason,
 		&c.WorkerID, &c.HostKey, &c.HourlyPrice, &c.PriceUnknown, &c.Currency, &c.Manual, &c.HoldUntil, &c.CreatedAt, &c.ProviderCreatedAt,
-		&c.BootAt, &c.TunnelAt, &c.WorkerAt, &c.FirstTestAt, &c.IdleSince, &c.DrainAt, &c.DeletedAt, &c.CompletedJobs}
+		&c.BootAt, &c.TunnelAt, &c.WorkerAt, &c.FirstTestAt, &c.IdleSince, &c.DrainAt, &c.DeletedAt, &c.CompletedJobs, &c.Purpose, &c.Image}
 }
 
 func (c *CloudServer) values() []any {

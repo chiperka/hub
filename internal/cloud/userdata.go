@@ -115,6 +115,8 @@ type WorkerUserData struct {
 	Capacity        int // 0 = the worker's default
 	TimeoutSec      int
 	SelfDestructMin int
+	// ReadReport lets the hub's key read the image's report over SSH, and nothing else.
+	ReadReport bool
 }
 
 func (u WorkerUserData) Render() (string, error) {
@@ -143,14 +145,18 @@ func (u WorkerUserData) Render() (string, error) {
 	}
 
 	// The hub's key may only open the one reverse tunnel: no shell, no other forwards.
-	authorized := fmt.Sprintf(`restrict,port-forwarding,permitlisten="127.0.0.1:%d",command="/usr/sbin/nologin" %s`, tunnelPort, u.HubPublicKey)
+	shell, command := "/usr/sbin/nologin", "/usr/sbin/nologin"
+	if u.ReadReport {
+		shell, command = "/bin/sh", "/bin/cat "+imageReport
+	}
+	authorized := fmt.Sprintf(`restrict,port-forwarding,permitlisten="127.0.0.1:%d",command="%s" %s`, tunnelPort, command, u.HubPublicKey)
 	cc := cloudConfig{
 		SSHDeleteKeys:  true,
 		SSHGenKeyTypes: []string{},
 		SSHKeys:        map[string]string{"ed25519_private": u.HostKeyPrivate, "ed25519_public": u.HostKeyPublic},
 		DisableRoot:    true,
 		Users: []any{"default", cloudConfigUser{
-			Name: tunnelUser, Shell: "/usr/sbin/nologin", LockPasswd: true, SSHAuthorizedKeys: []string{authorized},
+			Name: tunnelUser, Shell: shell, LockPasswd: true, SSHAuthorizedKeys: []string{authorized},
 		}},
 		WriteFiles: []cloudConfigFile{
 			{Path: "/etc/ssh/sshd_config.d/10-chiperka.conf", Permissions: "0644", Content: "PasswordAuthentication no\nPermitRootLogin no\nAllowUsers " + tunnelUser + "\nAllowTcpForwarding remote\nGatewayPorts no\nX11Forwarding no\nClientAliveInterval 15\n"},
@@ -170,21 +176,48 @@ func (u WorkerUserData) Render() (string, error) {
 // ImageUserData provisions a builder server, pre-pulls images, cleans up and
 // powers off; the builder then snapshots the stopped server.
 type ImageUserData struct {
-	WorkerImage      string
-	Images           []string // test and helper images to bake in
-	Registry         string   // optional login for private images; removed before the snapshot
-	RegistryUser     string
-	RegistryPassword string
+	WorkerImage string
+	Images      []string     // public test and helper images
+	Logins      []ImageLogin // for private images; removed before the snapshot
 }
+
+// ImageLogin is a registry login and the images pulled with it. Two projects may
+// use different accounts at one registry, so each login has its own images.
+type ImageLogin struct {
+	Host, User, Password string
+	Images               []string
+}
+
+// imageReport is where a prepared image says which images it holds: one line
+// each, "ok IMAGE" or "failed IMAGE".
+const imageReport = "/var/lib/chiperka/image-report"
+
+// pullScript defines pull(), which retries and writes the report.
+const pullScript = `report=` + imageReport + `
+mkdir -p "$(dirname "$report")"
+: >"$report"
+chmod 0644 "$report"
+pull() {
+  for i in 1 2 3; do
+    if docker pull -q "$1"; then echo "ok $1" >>"$report"; return; fi
+    sleep 5
+  done
+  echo "warning: could not pull $1"
+  echo "failed $1" >>"$report"
+}
+`
 
 func (u ImageUserData) Render() (string, error) {
 	var b strings.Builder
-	b.WriteString("#!/bin/bash\nset -uo pipefail\n/usr/local/bin/chiperka-provision\n")
-	if u.Registry != "" {
-		fmt.Fprintf(&b, "printf '%%s' %s | docker login -u %s --password-stdin %s\n", shellQuote(u.RegistryPassword), shellQuote(u.RegistryUser), shellQuote(u.Registry))
-	}
+	b.WriteString("#!/bin/bash\nset -uo pipefail\nexport HOME=/root\n/usr/local/bin/chiperka-provision\n" + pullScript)
 	for _, img := range append([]string{u.WorkerImage}, u.Images...) {
-		fmt.Fprintf(&b, "docker pull -q %s || echo 'warning: could not pull %s'\n", shellQuote(img), img)
+		fmt.Fprintf(&b, "pull %s\n", shellQuote(img))
+	}
+	for _, l := range u.Logins {
+		fmt.Fprintf(&b, "printf '%%s' %s | docker login -u %s --password-stdin %s\n", shellQuote(l.Password), shellQuote(l.User), shellQuote(l.Host))
+		for _, img := range l.Images {
+			fmt.Fprintf(&b, "pull %s\n", shellQuote(img))
+		}
 	}
 	b.WriteString(`docker logout >/dev/null 2>&1 || true
 rm -rf /root/.docker

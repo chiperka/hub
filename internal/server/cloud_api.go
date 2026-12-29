@@ -13,7 +13,10 @@ import (
 )
 
 // SetCloud attaches the autoscaler. Without it the cloud API reports "not configured".
-func (s *Server) SetCloud(a *cloud.Autoscaler) { s.cloud = a }
+func (s *Server) SetCloud(a *cloud.Autoscaler) {
+	s.cloud = a
+	a.SetImageSource(s.testImages)
+}
 
 // CloudHooks are the callbacks the autoscaler needs from the server.
 func (s *Server) CloudHooks() cloud.Hooks {
@@ -46,6 +49,7 @@ func (s *Server) cloudRoutes(u func(string, http.HandlerFunc)) {
 	u("POST /api/cloud/test/{provider}", s.handleCloudTest)
 	u("POST /api/cloud/detect-ip", s.handleCloudDetectIP)
 	u("GET /api/cloud/runs/{id}", s.handleCloudRunUsage)
+	s.cloudImageRoutes(u)
 }
 
 func (s *Server) requireCloud(w http.ResponseWriter) bool {

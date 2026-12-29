@@ -8,6 +8,7 @@ import { serverStatus, providerLabel, money, offset, countdown } from '../cloud'
 import PageHeader from '../components/PageHeader.vue'
 import Spinner from '../components/Spinner.vue'
 import Modal from '../components/Modal.vue'
+import CloudTabs from '../components/CloudTabs.vue'
 import CodeBlock from '../components/CodeBlock.vue'
 import { toast, toastError } from '../components/toast'
 
@@ -120,6 +121,7 @@ function steps(s) {
 function story(s) {
   const lines = []
   if (s.reason) lines.push(s.reason)
+  if (s.image) lines.push(`started from ${s.image}`)
   if (s.status === 'idle' && s.planned_stop_at) {
     const idleMin = Math.round((now.value - s.idle_since) / 60000)
     const tail = s.waits_for_hour ? ' (end of the paid hour)' : ''
@@ -167,6 +169,7 @@ const costMax = computed(() => Math.max(0.01, ...(costs.value?.daily || []).map(
     </template>
     <router-link to="/cloud/settings" class="btn btn-primary"><Settings class="h-4 w-4" />Settings</router-link>
   </PageHeader>
+  <CloudTabs />
 
   <Spinner v-if="!data" />
   <template v-else>
@@ -250,6 +253,7 @@ const costMax = computed(() => Math.max(0.01, ...(costs.value?.daily || []).map(
                 <span class="text-xs text-ink-400">{{ providerLabel[s.provider] }} · {{ s.type || '…' }}<template v-if="s.location"> · {{ s.location }}</template></span>
                 <span v-if="s.provider === 'aws' && s.type" class="rounded px-1.5 py-0.5 text-[10px] font-medium uppercase" :class="s.spot ? 'bg-emerald-500/15 text-emerald-300' : 'bg-ink-700 text-ink-300'">{{ s.spot ? 'spot' : 'on-demand' }}</span>
                 <span v-if="s.manual" class="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-medium uppercase text-indigo-300">manual</span>
+                <router-link v-if="s.purpose" to="/cloud/image" class="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium uppercase text-sky-300">server image</router-link>
               </div>
               <div class="font-mono text-xs text-ink-500">{{ s.public_ip || 'no IP yet' }}<template v-if="s.worker_id"> · <router-link to="/workers" class="link">{{ s.worker_id }}</router-link></template></div>
             </div>

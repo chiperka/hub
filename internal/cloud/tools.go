@@ -104,10 +104,12 @@ func BuildImage(ctx context.Context, p Provider, o BuildImageOptions, out io.Wri
 	if err != nil {
 		return nil, err
 	}
-	ud, err := ImageUserData{
-		WorkerImage: o.WorkerImage, Images: o.Images,
-		Registry: o.Registry, RegistryUser: o.RegistryUser, RegistryPassword: o.RegistryPassword,
-	}.Render()
+	data := ImageUserData{WorkerImage: o.WorkerImage, Images: o.Images}
+	if o.Registry != "" {
+		data.Images = nil
+		data.Logins = []ImageLogin{{Host: o.Registry, User: o.RegistryUser, Password: o.RegistryPassword, Images: o.Images}}
+	}
+	ud, err := data.Render()
 	if err != nil {
 		return nil, err
 	}
@@ -153,13 +155,13 @@ func BuildImage(ctx context.Context, p Provider, o BuildImageOptions, out io.Wri
 	}
 stopped:
 	fmt.Fprintf(out, "provisioned in %s, creating image %s\n", time.Since(start).Round(time.Second), name)
-	img, err := p.CreateImage(ctx, inst.ID, name)
+	img, err := p.CreateImage(ctx, inst.ID, name, ImageKind)
 	if err != nil {
 		return nil, err
 	}
 	fmt.Fprintf(out, "image %s ready (%s)\n", img.ID, name)
 
-	imgs, err := p.ListImages(ctx)
+	imgs, err := p.ListImages(ctx, ImageKind)
 	if err == nil {
 		sort.Slice(imgs, func(i, j int) bool { return imgs[i].CreatedAt.After(imgs[j].CreatedAt) })
 		for i, old := range imgs {

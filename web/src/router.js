@@ -11,6 +11,7 @@ const routes = [
   { path: '/tests/:id', component: () => import('./pages/TestDetail.vue'), props: true, meta: { title: 'Test' } },
   { path: '/queue', component: () => import('./pages/Queue.vue'), meta: { title: 'Queue' } },
   { path: '/cloud', component: () => import('./pages/Cloud.vue'), meta: { title: 'Cloud' } },
+  { path: '/cloud/image', component: () => import('./pages/CloudImage.vue'), meta: { title: 'Server image' } },
   { path: '/cloud/settings', component: () => import('./pages/CloudSettings.vue'), meta: { title: 'Cloud settings' } },
   { path: '/workers', component: () => import('./pages/Workers.vue'), meta: { title: 'Workers' } },
   { path: '/projects', component: () => import('./pages/Projects.vue'), meta: { title: 'Projects' } },

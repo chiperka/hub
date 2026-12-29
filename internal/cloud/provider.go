@@ -18,6 +18,8 @@ const (
 	LabelHub     = "chiperka-hub"
 	LabelImage   = "chiperka-image" // value "worker" on prepared server images
 	ImageKind    = "worker"
+	// Images the hub builds itself have a kind of their own (see hubImageKind), so
+	// they are used only when the settings say so.
 )
 
 // Instance states normalised across providers.
@@ -61,11 +63,12 @@ type Provider interface {
 	ValidateType(ctx context.Context, serverType string) error
 
 	// Server images.
-	BaseImage(ctx context.Context) (string, error) // stock Ubuntu 24.04 to build an image from
-	LatestImage(ctx context.Context) (*Image, error)
-	ListImages(ctx context.Context) ([]Image, error)
+	BaseImage(ctx context.Context) (string, error)   // stock Ubuntu 24.04 to build an image from
+	LatestImage(ctx context.Context) (*Image, error) // newest of ImageKind
+	// ListImages returns the usable images of one kind, newest first.
+	ListImages(ctx context.Context, kind string) ([]Image, error)
 	// CreateImage snapshots a stopped instance and waits until the image is usable.
-	CreateImage(ctx context.Context, instanceID, name string) (*Image, error)
+	CreateImage(ctx context.Context, instanceID, name, kind string) (*Image, error)
 	DeleteImage(ctx context.Context, id string) error
 }
 
@@ -105,6 +108,7 @@ type Instance struct {
 	Spot        bool              `json:"spot"`
 	CreatedAt   time.Time         `json:"created_at"`
 	Labels      map[string]string `json:"labels"`
+	Image       string            `json:"image,omitempty"` // what the server started from; set by Create
 }
 
 // SpotInterrupted reports whether AWS took the instance back.

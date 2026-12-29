@@ -82,6 +82,12 @@ type Autoscaler struct {
 	startFails int // consecutive servers whose worker never signed in
 
 	queueDepth func(context.Context) int // tests replace it
+
+	imageSource ImageSource
+	build       *imageBuild // the running one
+	buildPoll   time.Duration
+	nightDone   string // the last night whose build was decided
+	lastPrune   time.Time
 }
 
 // priceRetryDelay separates the attempts to look up a new server's price.
@@ -99,6 +105,7 @@ func New(ctx context.Context, cfg Config, st *store.Store, hooks Hooks) (*Autosc
 		tunnels: map[string]*tunnel{}, busy: map[string]bool{}, prepared: map[string]string{}, prices: map[string]priceEntry{},
 	}
 	a.queueDepth = st.CloudQueueDepth
+	a.buildPoll = 5 * time.Second
 	if a.cfg.TestTimeout <= 0 {
 		a.cfg.TestTimeout = 5 * time.Minute
 	}
@@ -159,6 +166,7 @@ func (a *Autoscaler) Run(ctx context.Context) {
 	for {
 		now := time.Now()
 		a.tick(ctx, now)
+		a.imageTick(ctx, now)
 		if now.Sub(lastReconcile) >= reconcileInterval {
 			lastReconcile = now
 			go a.reconcile(ctx)
@@ -186,6 +194,7 @@ func (a *Autoscaler) Run(ctx context.Context) {
 
 // resume handles servers left over from before a restart.
 func (a *Autoscaler) resume(ctx context.Context) {
+	a.store.FailInterruptedCloudImages(ctx, "the hub was restarted during the build")
 	servers, err := a.store.ListCloudServers(ctx, store.Now())
 	if err != nil {
 		return
@@ -259,6 +268,14 @@ func (a *Autoscaler) workerMap(ctx context.Context) map[string]*store.Worker {
 // manual stop or a finished deletion in between must not be overwritten.
 func (a *Autoscaler) advance(ctx context.Context, st Settings, s *store.CloudServer, w *store.Worker, queue int, keep *int, b *budget, now time.Time) {
 	ms := now.UnixMilli()
+	if s.Purpose != "" && s.Status != store.CloudDraining && !a.building(s.ID) {
+		// Its build ended or died with the old process. Retried until it is gone.
+		a.goDestroy(s.ID, store.CloudDeleted, "the image build ended")
+		return
+	}
+	if s.Purpose == store.CloudPurposeBuild && s.Status != store.CloudDraining {
+		return // the build looks after it
+	}
 	if s.Status != store.CloudRequested {
 		a.ensureTunnel(s)
 	}
@@ -295,11 +312,16 @@ func (a *Autoscaler) advance(ctx context.Context, st Settings, s *store.CloudSer
 		}
 		if ms-start > int64(st.StartTimeoutSec)*1000 && !a.isBusy(s.ID) {
 			why := fmt.Sprintf("worker did not sign in within %s", secs(st.StartTimeoutSec))
-			a.startFailed(why)
+			if s.Purpose == "" {
+				a.startFailed(why)
+			}
 			a.goDestroy(s.ID, store.CloudFailed, why)
 		}
 
 	case store.CloudWorking, store.CloudIdle:
+		if s.Purpose != "" {
+			return
+		}
 		// A worker that stopped responding (crash, broken tunnel) is replaced
 		// instead of blocking a slot until the maximum lifetime.
 		if w == nil || (w.Status != store.WorkerOnline && ms-w.LastHeartbeat > workerLostAfter.Milliseconds()) {
@@ -377,7 +399,7 @@ func (a *Autoscaler) advance(ctx context.Context, st Settings, s *store.CloudSer
 func countKeep(active []store.CloudServer) int {
 	n := 0
 	for _, s := range active {
-		if s.Status != store.CloudDraining {
+		if s.Purpose == "" && s.Status != store.CloudDraining {
 			n++
 		}
 	}
@@ -485,8 +507,12 @@ func (a *Autoscaler) scale(ctx context.Context, st Settings, queue int, active [
 	warm := st.WarmTarget(now)
 	target := max(want, warm)
 
-	counted, total := 0, len(active)
+	counted, total := 0, 0
 	for _, s := range active {
+		if s.Purpose != "" {
+			continue
+		}
+		total++
 		if s.Provider == st.Provider && s.Status != store.CloudDraining {
 			counted++
 		}
@@ -647,6 +673,9 @@ func (a *Autoscaler) create(ctx context.Context, id string) {
 		a.finish(ctx, id, store.CloudFailed, "cannot create the worker: "+err.Error(), false)
 		return
 	}
+	if s.Purpose != "" {
+		a.store.SetWorkerPaused(ctx, workerID, true) // it must not take tests
+	}
 	a.update(ctx, id, func(c *store.CloudServer) bool { c.WorkerID = workerID; return true })
 	a.notify("workers")
 
@@ -655,13 +684,9 @@ func (a *Autoscaler) create(ctx context.Context, id string) {
 		a.finish(ctx, id, store.CloudFailed, err.Error(), false)
 		return
 	}
-	image := st.WorkerImage
-	if image == "" {
-		image = a.cfg.WorkerImage
-	}
 	ud, err := WorkerUserData{
 		Provider: p.Name(), HostKeyPrivate: string(hostPriv), HostKeyPublic: hostPub, HubPublicKey: a.hubPub,
-		WorkerImage: image, WorkerName: id, WorkerToken: token, Concurrency: st.WorkerConcurrency, Capacity: st.WorkerCapacity,
+		WorkerImage: a.workerImage(st), WorkerName: id, ReadReport: s.Purpose == store.CloudPurposeCheck, WorkerToken: token, Concurrency: st.WorkerConcurrency, Capacity: st.WorkerCapacity,
 		TimeoutSec: int(a.cfg.TestTimeout.Seconds()), SelfDestructMin: int(SelfDestructAfter.Minutes()),
 	}.Render()
 	if err != nil {
@@ -669,56 +694,18 @@ func (a *Autoscaler) create(ctx context.Context, id string) {
 		return
 	}
 
-	ps := st.Active()
-	if s.Provider == "aws" {
-		ps = &st.AWS
-	} else {
-		ps = &st.Hetzner
+	image, own := s.Image, false
+	if image == "" {
+		image, own = a.serverImage(ctx, st, s.Provider)
 	}
-	labels := managedLabels(a.hubID)
-	var inst *Instance
-	var lastErr error
+	req := CreateRequest{Name: id, Image: image, UserData: ud, DiskGB: st.DiskGB, Labels: managedLabels(a.hubID)}
 	started := time.Now()
-	// Spot is tried on every type and location first; on-demand only when
-	// none of them has spot capacity, so one full zone doesn't cost on-demand.
-	markets := []bool{false}
-	if st.AWSSpot && p.Name() == "aws" {
-		markets = []bool{true}
-		if st.AWSSpotToOnDemand {
-			markets = append(markets, false)
-		}
-	}
-try:
-	for i, spot := range markets {
-		kind := ""
-		if spot {
-			kind = " (spot)"
-		}
-	market:
-		for _, typ := range ps.Types {
-			for _, loc := range ps.Locations {
-				inst, lastErr = p.Create(ctx, CreateRequest{
-					Name: id, Type: typ, Location: loc, Image: st.ServerImage, UserData: ud, DiskGB: st.DiskGB, Labels: labels,
-					Spot: spot, DiskIOPS: st.AWSDiskIOPS, DiskThroughput: st.AWSDiskThroughput,
-				})
-				if lastErr == nil {
-					break try
-				}
-				if errors.Is(lastErr, ErrUnavailable) {
-					a.event(ctx, id, "provider", fmt.Sprintf("%s%s in %s not available, trying the next option", typ, kind, loc), errData(lastErr))
-					continue
-				}
-				// A spot quota (e.g. MaxSpotInstanceCountExceeded) doesn't stop on-demand.
-				if spot && errors.Is(lastErr, ErrQuota) && i+1 < len(markets) {
-					a.event(ctx, id, "provider", fmt.Sprintf("%s%s in %s refused by a quota", typ, kind, loc), errData(lastErr))
-					break market
-				}
-				break try
-			}
-		}
-		if i+1 < len(markets) {
-			a.event(ctx, id, "provider", "no spot capacity for any configured type and location, starting on-demand", errData(lastErr))
-		}
+	inst, lastErr := a.place(ctx, st, p, req, true)
+	if lastErr != nil && own && !errors.Is(lastErr, ErrUnavailable) && !errors.Is(lastErr, ErrQuota) {
+		// The image must never be what keeps servers from starting.
+		a.event(ctx, id, "error", fmt.Sprintf("cannot start from the prepared image %s, starting without it", image), errData(lastErr))
+		req.Image = ""
+		inst, lastErr = a.place(ctx, st, p, req, true)
 	}
 	if lastErr != nil {
 		why := "provider error: " + lastErr.Error()
@@ -751,6 +738,7 @@ try:
 	}
 	a.update(ctx, id, func(c *store.CloudServer) bool {
 		c.ProviderID, c.Type, c.Location, c.Spot, c.PublicIP = inst.ID, inst.Type, inst.Location, inst.Spot, inst.PublicIP
+		c.Image = inst.Image
 		c.HostKey, c.HourlyPrice, c.PriceUnknown, c.Currency, c.ProviderCreatedAt = hostPub, price, unknown, p.Currency(), created
 		if c.Status == store.CloudRequested { // stays draining when stopped while being created
 			c.Status = store.CloudStarting
@@ -764,6 +752,58 @@ try:
 		kind = " (on-demand)"
 	}
 	a.event(ctx, id, "server", fmt.Sprintf("created %s%s in %s in %s", inst.Type, kind, inst.Location, roundDur(time.Since(started))), nil)
+}
+
+// place starts a server of the first configured type and location that is available.
+func (a *Autoscaler) place(ctx context.Context, st Settings, p Provider, req CreateRequest, spotAllowed bool) (*Instance, error) {
+	id := req.Name
+	ps := &st.Hetzner
+	if p.Name() == "aws" {
+		ps = &st.AWS
+	}
+	req.DiskIOPS, req.DiskThroughput = st.AWSDiskIOPS, st.AWSDiskThroughput
+	var inst *Instance
+	var lastErr error
+	// Spot is tried on every type and location first; on-demand only when
+	// none of them has spot capacity, so one full zone doesn't cost on-demand.
+	markets := []bool{false}
+	if spotAllowed && st.AWSSpot && p.Name() == "aws" {
+		markets = []bool{true}
+		if st.AWSSpotToOnDemand {
+			markets = append(markets, false)
+		}
+	}
+try:
+	for i, spot := range markets {
+		kind := ""
+		if spot {
+			kind = " (spot)"
+		}
+	market:
+		for _, typ := range ps.Types {
+			for _, loc := range ps.Locations {
+				req.Type, req.Location, req.Spot = typ, loc, spot
+				inst, lastErr = p.Create(ctx, req)
+				if lastErr == nil {
+					break try
+				}
+				if errors.Is(lastErr, ErrUnavailable) {
+					a.event(ctx, id, "provider", fmt.Sprintf("%s%s in %s not available, trying the next option", typ, kind, loc), errData(lastErr))
+					continue
+				}
+				// A spot quota (e.g. MaxSpotInstanceCountExceeded) doesn't stop on-demand.
+				if spot && errors.Is(lastErr, ErrQuota) && i+1 < len(markets) {
+					a.event(ctx, id, "provider", fmt.Sprintf("%s%s in %s refused by a quota", typ, kind, loc), errData(lastErr))
+					break market
+				}
+				break try
+			}
+		}
+		if i+1 < len(markets) {
+			a.event(ctx, id, "provider", "no spot capacity for any configured type and location, starting on-demand", errData(lastErr))
+		}
+	}
+	return inst, lastErr
 }
 
 func (a *Autoscaler) prepare(ctx context.Context, p Provider, st Settings) error {
@@ -1069,6 +1109,8 @@ func (a *Autoscaler) reconcile(ctx context.Context) {
 					continue
 				}
 				a.finishNow(ctx, s.ID, store.CloudDeleted, "server disappeared at the provider", false)
+			case inst.State == StateStopped && s.Purpose == store.CloudPurposeBuild:
+				// It powers off when it is ready to be made an image of.
 			case inst.State == StateStopped:
 				a.goDestroy(s.ID, store.CloudDeleted, "server powered off")
 			case inst.PublicIP != "" && inst.PublicIP != s.PublicIP:
@@ -1106,7 +1148,7 @@ func (a *Autoscaler) Launch(ctx context.Context, n int) ([]store.CloudServer, er
 	}
 	total := 0
 	for _, s := range servers {
-		if s.Active() {
+		if s.Active() && s.Purpose == "" {
 			total++
 		}
 	}

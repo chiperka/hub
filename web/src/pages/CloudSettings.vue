@@ -372,6 +372,7 @@ const dayNames = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']
           <div class="sm:col-span-2">
             <label class="label">Server image ID</label>
             <input v-model="form.server_image" class="input font-mono text-xs" placeholder="default: the newest prepared image (stock Ubuntu when there is none)" />
+            <p class="mt-1 text-xs text-ink-500">Set, it wins over the image the hub builds (<router-link to="/cloud/image" class="link">Cloud → Server image</router-link>).</p>
           </div>
         </div>
       </section>
