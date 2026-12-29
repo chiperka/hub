@@ -4,7 +4,7 @@ Self-hosted control panel for [Chiperka](https://about.chiperka.com). It is a sm
 
 - **Use the regular `chiperka` CLI.** `chiperka test --cloud` sends tests to the hub. Results stream back to your terminal, and JUnit/HTML reports and artifacts download as usual.
 - **Attach `chiperka-worker`s from any machine with Docker.** Workers only make outbound HTTP(S) calls, so no inbound ports are needed.
-- **Watch it all in the web UI.** It shows live runs, the queue and workers, and lets you drill into each test: assertions, HTTP and CLI exchanges, the step timeline, live logs and artifacts.
+- **Watch it all in the web UI.** It shows live runs, the queue and workers, and lets you drill into each test: why it failed, requests and responses, snapshot diffs, setup steps, live logs filtered by service, artifacts with previews (PDF, images, HTML, tables, JSON), and the images and files it uses. Every view has its own address, so you can send a link to it.
 
 The hub speaks the same API that the CLI and worker already use with Chiperka Cloud, so neither needs any changes.
 Everything is stored in SQLite plus plain files in a single data directory.

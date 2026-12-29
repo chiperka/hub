@@ -1,39 +1,51 @@
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import { ChevronRight, RotateCcw, CheckCircle2, XCircle, Download, Eye, ArrowDownToLine } from 'lucide-vue-next'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { AlertTriangle, ArrowRight, Boxes, ChevronRight, Database, FileCode2, FolderOpen, GanttChart, ListChecks, RotateCcw, ScrollText, Send, SquareTerminal, Undo2, Wrench } from 'lucide-vue-next'
 import { api } from '../api'
 import { onLive, refreshOn, watchRun } from '../live'
-import { ago, bytes, dateTime, duration, pretty } from '../format'
+import { ago, dateTime, duration } from '../format'
 import PageHeader from '../components/PageHeader.vue'
 import StatusBadge from '../components/StatusBadge.vue'
-import StatusIcon from '../components/StatusIcon.vue'
 import Spinner from '../components/Spinner.vue'
-import CodeBlock from '../components/CodeBlock.vue'
 import EmptyState from '../components/EmptyState.vue'
+import ArtifactBrowser from '../components/test/ArtifactBrowser.vue'
+import AssertionList from '../components/test/AssertionList.vue'
+import DatabaseChanges from '../components/test/DatabaseChanges.vue'
+import LogView from '../components/test/LogView.vue'
+import StepList from '../components/test/StepList.vue'
+import StepTimeline from '../components/test/StepTimeline.vue'
+import TestDefinition from '../components/test/TestDefinition.vue'
+import { baseName } from '../lib/files'
+import { causeOf, describeStep, phaseOf } from '../lib/testview'
 import { toastError } from '../components/toast'
 
 const props = defineProps({ id: String })
+const route = useRoute()
 const router = useRouter()
 const v = ref(null)
 const logs = ref([])
-const tab = ref('overview')
 const runId = computed(() => v.value?.test.run_id || '')
+const testId = computed(() => Number(props.id))
 
 async function load() {
+  const id = props.id
   try {
-    v.value = await api.get(`/api/tests/${props.id}`)
+    const view = await api.get(`/api/tests/${id}`)
+    if (id === props.id) v.value = view
   } catch (e) {
     if (e.status === 404) router.replace('/runs')
   }
 }
 async function loadLogs() {
-  logs.value = await api.get(`/api/tests/${props.id}/logs`)
+  const id = props.id
+  const l = await api.get(`/api/tests/${id}/logs`)
+  if (id === props.id) logs.value = l
 }
 onMounted(() => { load(); loadLogs() })
+watch(() => props.id, () => { v.value = null; logs.value = []; diffs.value = {}; load(); loadLogs() })
 watchRun(runId)
 
-const testId = computed(() => Number(props.id))
 let reloadTimer
 function reloadSoon() { clearTimeout(reloadTimer); reloadTimer = setTimeout(load, 300) }
 onLive('step_update', (ev) => ev.test_id === testId.value && reloadSoon())
@@ -43,75 +55,82 @@ onLive('test_update', (ev) => {
   if (ev.status === 'running') logs.value = []
   reloadSoon()
 })
-onLive('test_log', (ev) => {
-  if (ev.test_id !== testId.value) return
-  logs.value.push(...ev.logs)
-  if (followLogs.value) nextTick(scrollLogs)
-})
+onLive('test_log', (ev) => { if (ev.test_id === testId.value) logs.value.push(...ev.logs) })
 refreshOn('run_completed', load)
 
 const t = computed(() => v.value?.test)
-const failedAssertions = computed(() => (v.value?.assertions || []).filter((a) => !a.passed))
-const tabs = computed(() => [
-  { v: 'overview', label: 'Overview' },
-  { v: 'http', label: 'HTTP', n: v.value?.http.length },
-  { v: 'cli', label: 'CLI', n: v.value?.cli.length },
-  { v: 'timeline', label: 'Timeline', n: v.value?.steps.length },
-  { v: 'logs', label: 'Logs', n: logs.value.length },
-  { v: 'artifacts', label: 'Artifacts', n: v.value?.artifacts.length },
-  { v: 'definition', label: 'Definition' },
-])
-
-// ── timeline ──
-const timeline = computed(() => {
-  const steps = (v.value?.steps || []).filter((s) => s.started_at)
-  if (!steps.length) return null
-  const start = Math.min(...steps.map((s) => s.started_at))
-  const end = Math.max(...steps.map((s) => s.completed_at || Date.now()))
-  const span = Math.max(1, end - start)
-  return {
-    span,
-    rows: (v.value?.steps || []).map((s) => ({
-      ...s,
-      left: s.started_at ? ((s.started_at - start) / span) * 100 : 0,
-      width: s.started_at ? Math.max(0.4, (((s.completed_at || Date.now()) - s.started_at) / span) * 100) : 0,
-    })),
-  }
-})
-const barColor = (s) => ({
-  completed: 'bg-emerald-500/80', failed: 'bg-red-500/80', running: 'bg-sky-500/80 animate-pulse', skipped: 'bg-ink-600',
-}[s] || 'bg-ink-500')
-
-// ── logs ──
-const logBox = ref(null)
-const followLogs = ref(true)
-const logFilter = ref('')
-const filteredLogs = computed(() => {
-  const q = logFilter.value.toLowerCase()
-  return q ? logs.value.filter((l) => JSON.stringify(l).toLowerCase().includes(q)) : logs.value
-})
-function scrollLogs() { if (logBox.value) logBox.value.scrollTop = logBox.value.scrollHeight }
-watch(tab, (x) => x === 'logs' && nextTick(scrollLogs))
-const levelCls = (l) => ({ error: 'text-red-300', warn: 'text-amber-300', warning: 'text-amber-300', debug: 'text-ink-500' }[l] || 'text-ink-300')
-const fmtRel = (ms) => (ms == null ? '' : (ms / 1000).toFixed(3).padStart(8, ' '))
-
-// ── artifacts ──
-const preview = ref(null)
-async function openArtifact(a) {
-  if (a.size > 2 * 1024 * 1024) { window.open(artifactUrl(a), '_blank'); return }
-  const res = await fetch(artifactUrl(a))
-  preview.value = { name: a.name, text: pretty(await res.text()) }
-}
+const unfinished = computed(() => ['pending', 'running'].includes(t.value?.status))
+const steps = computed(() => (v.value?.steps || []).map((s) => describeStep(s, v.value)))
+const inPhase = (p) => steps.value.filter((s) => phaseOf(s.name) === p)
+const cause = computed(() => v.value && causeOf(v.value, steps.value))
 const artifactUrl = (a, dl) => `/api/tests/${props.id}/artifacts/${a.name.split('/').map(encodeURIComponent).join('/')}${dl ? '?download=1' : ''}`
 
-const definition = computed(() => pretty(JSON.stringify(t.value?.definition ?? {})))
-
-function headersText(h) {
-  if (!h) return ''
-  if (typeof h === 'string') return h
-  return Object.entries(h).map(([k, val]) => `${k}: ${Array.isArray(val) ? val.join(', ') : val}`).join('\n')
+// ── database changes ──
+// The empty diffs matter as much as the others, so they are all read at once.
+const diffs = ref({})
+const diffFiles = computed(() => (v.value?.artifacts || []).filter((a) => /_state\.diff$/.test(a.name)))
+watch(() => (unfinished.value ? '' : diffFiles.value.map((a) => a.name).join('|')), (names) => names && diffFiles.value.forEach(loadDiff))
+async function loadDiff(a) {
+  const id = props.id
+  let d
+  try {
+    const res = await fetch(artifactUrl(a))
+    if (!res.ok) throw new Error('The file is no longer stored.')
+    const text = await res.text()
+    d = { text, changed: /^@@/m.test(text) }
+  } catch (e) { d = { error: e.message } }
+  if (id === props.id) diffs.value = { ...diffs.value, [a.name]: d }
 }
-const statusCls = (c) => (c >= 500 ? 'text-red-300' : c >= 400 ? 'text-amber-300' : c >= 200 ? 'text-emerald-300' : 'text-ink-300')
+const databases = computed(() => diffFiles.value.map((a) => ({ name: a.name, title: databaseName(a.name), ...diffs.value[a.name] })).sort((a, b) => !!b.changed - !!a.changed))
+// "db_state.diff" does not say which database it is; its dump command does.
+function databaseName(file) {
+  const key = baseName(file).replace(/\.diff$/, '')
+  const dump = steps.value.find((s) => s.command?.includes(`/${key}_before.json`))
+  return /--database[ =](\S+)/.exec(dump?.command || '')?.[1] || key.replace(/_state$/, '')
+}
+const changed = computed(() => Object.fromEntries(Object.entries(diffs.value).map(([k, d]) => [k, d.changed])))
+
+// ── navigation ──
+const sum = (list) => list.reduce((n, s) => n + (s.duration_ms || 0), 0)
+const badOf = (list) => list.some((s) => s.status === 'failed' || s.exit > 0)
+const nav = computed(() => {
+  if (!v.value) return []
+  const setup = inPhase('setup')
+  const exec = inPhase('execute')
+  const teardown = inPhase('teardown')
+  const passed = v.value.assertions.filter((a) => a.passed).length
+  const dbChanged = databases.value.filter((d) => d.changed).length
+  return [
+    setup.length && { v: 'setup', label: 'Setup', icon: Wrench, info: duration(sum(setup)), bad: badOf(setup) },
+    exec.length && { v: 'execute', label: exec[0].http || exec[0].instruction === 'http_request' ? 'Request' : 'Command', icon: exec[0].http || exec[0].instruction === 'http_request' ? Send : SquareTerminal, info: exec[0].duration_ms ? duration(exec[0].duration_ms) : '', bad: badOf(exec) },
+    { v: 'assertions', label: 'Assertions', icon: ListChecks, info: v.value.assertions.length ? `${passed}/${v.value.assertions.length}` : '', bad: passed < v.value.assertions.length },
+    diffFiles.value.length && { v: 'database', label: 'Database changes', icon: Database, info: dbChanged || 'none' },
+    teardown.length && { v: 'teardown', label: 'Teardown', icon: Undo2, info: duration(sum(teardown)), bad: badOf(teardown) },
+    { v: 'artifacts', label: 'Artifacts', icon: FolderOpen, info: v.value.artifacts.length || '', gap: true },
+    { v: 'logs', label: 'Logs', icon: ScrollText, info: logs.value.length || '' },
+    { v: 'timeline', label: 'Timeline', icon: GanttChart, info: '' },
+    { v: 'environment', label: 'Environment', icon: Boxes, info: v.value.services.length || '' },
+    { v: 'definition', label: 'Definition', icon: FileCode2, info: '' },
+  ].filter(Boolean)
+})
+const view = computed(() => {
+  const wanted = route.query.view
+  if (nav.value.some((n) => n.v === wanted)) return wanted
+  if (unfinished.value && logs.value.length) return 'logs'
+  return cause.value && nav.value.some((n) => n.v === cause.value.view) ? cause.value.view : 'assertions'
+})
+const current = computed(() => nav.value.find((n) => n.v === view.value))
+// In the address, so that a link opens the same place.
+// Back returns to the previous part; what the page selects itself replaces the address.
+function show(name, query = {}, replace = false) { router[replace ? 'replace' : 'push']({ query: { view: name, ...query } }) }
+// Opening steps would fill the history, so it only changes the address.
+function openStep(name, step) { router.replace({ query: { view: name, step } }) }
+
+const phases = computed(() => {
+  const p = v.value?.phases || {}
+  const all = [['services_ms', 'Services', 'bg-sky-400', 'environment'], ['setup_ms', 'Setup', 'bg-amber-400', 'setup'], ['execution_ms', 'Execution', 'bg-emerald-400', 'execute'], ['teardown_ms', 'Teardown', 'bg-violet-400', 'teardown'], ['cleanup_ms', 'Cleanup', 'bg-ink-500', 'timeline']]
+  return all.map(([k, label, color, to]) => ({ label, color, to, ms: p[k] || 0 })).filter((x) => x.ms > 0)
+})
 
 async function rerun() {
   try {
@@ -131,250 +150,98 @@ async function rerun() {
           <ChevronRight class="h-3 w-3" />
           <router-link :to="`/runs/${t.run_id}`" class="font-mono hover:text-ink-200">{{ t.run_id }}</router-link>
           <ChevronRight class="h-3 w-3" />
-          <span>{{ t.suite }}</span>
+          <span class="truncate" :title="t.suite_file">{{ t.suite }}</span>
         </div>
       </template>
       <template #meta>
+        <p v-if="t.definition?.description" class="mt-1 max-w-3xl text-sm text-ink-300">{{ t.definition.description }}</p>
         <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-400">
           <StatusBadge :status="t.status" />
           <span v-if="t.duration_ms">took <span class="font-mono text-ink-200">{{ duration(t.duration_ms) }}</span></span>
           <span v-if="t.worker_id">on <router-link to="/workers" class="link font-mono">{{ t.worker_id }}</router-link></span>
           <span v-if="t.started_at" :title="dateTime(t.started_at)">started {{ ago(t.started_at) }}</span>
-          <span v-if="v.attempts.length > 1" class="text-amber-300">{{ v.attempts.length }} attempts</span>
-          <span v-if="t.endpoint">endpoint <span class="font-mono text-ink-200">{{ t.endpoint }}</span></span>
+          <button v-if="v.attempts.length > 1" type="button" class="text-amber-300 hover:underline" @click="show('environment')">{{ v.attempts.length }} attempts</button>
           <span v-for="tag in t.tags" :key="tag" class="rounded bg-ink-800 px-1.5 py-0.5 text-[11px] text-ink-300">#{{ tag }}</span>
         </div>
       </template>
       <button class="btn" @click="rerun"><RotateCcw class="h-4 w-4" />Re-run test</button>
     </PageHeader>
 
-    <div class="mb-4 flex gap-1 overflow-x-auto border-b border-ink-700/70">
-      <button v-for="x in tabs" :key="x.v" class="tab whitespace-nowrap" :class="tab === x.v && 'tab-active'" @click="tab = x.v">
-        {{ x.label }}<span v-if="x.n" class="ml-1.5 rounded-full bg-ink-800 px-1.5 text-[11px] text-ink-300">{{ x.n }}</span>
-      </button>
+    <div v-if="cause" class="mb-4 flex items-start gap-3 rounded-xl border border-red-500/30 bg-red-500/5 p-4" role="alert">
+      <AlertTriangle class="mt-0.5 h-5 w-5 shrink-0 text-red-300" />
+      <div class="min-w-0 flex-1">
+        <div class="font-medium text-red-100 [overflow-wrap:anywhere]">{{ cause.title }}</div>
+        <div v-if="cause.text" class="mt-1 line-clamp-6 whitespace-pre-wrap text-sm text-ink-200 [overflow-wrap:anywhere]">{{ cause.text }}</div>
+      </div>
+      <button v-if="view !== cause.view" type="button" class="btn btn-sm shrink-0" @click="show(cause.view, cause.step ? { step: cause.step } : {})">Show<ArrowRight class="h-3.5 w-3.5" /></button>
     </div>
 
-    <!-- Overview -->
-    <div v-if="tab === 'overview'" class="grid gap-4 xl:grid-cols-3">
-      <div class="space-y-4 xl:col-span-2">
-        <div v-if="t.error_message && t.status !== 'passed'" class="rounded-xl border border-red-500/30 bg-red-500/5 p-4">
-          <div class="mb-1 text-xs font-semibold uppercase tracking-wide text-red-300">{{ t.status === 'error' ? 'Error' : 'Failure' }}</div>
-          <pre class="whitespace-pre-wrap break-words font-mono text-sm text-red-100">{{ t.error_message }}</pre>
-        </div>
+    <div v-if="phases.length" class="mb-4">
+      <div class="flex h-2 gap-px overflow-hidden rounded-full">
+        <div v-for="p in phases" :key="p.label" :class="p.color" :style="{ flex: p.ms }" :title="`${p.label} ${duration(p.ms)}`" />
+      </div>
+      <div class="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-ink-400">
+        <button v-for="p in phases" :key="p.label" type="button" class="flex items-center gap-1.5 hover:text-ink-100" @click="show(p.to)">
+          <span class="h-2 w-2 rounded-full" :class="p.color" />{{ p.label }}<span class="font-mono text-ink-200">{{ duration(p.ms) }}</span>
+        </button>
+      </div>
+    </div>
 
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">Assertions</h2>
-            <span class="text-xs text-ink-400">{{ v.assertions.length - failedAssertions.length }}/{{ v.assertions.length }} passed</span>
-          </div>
-          <EmptyState v-if="!v.assertions.length" title="No assertion results" :text="t.status === 'pending' || t.status === 'running' ? 'Results appear when the test finishes.' : 'The assert step did not run.'" />
-          <ul v-else class="divide-y divide-ink-800">
-            <li v-for="(a, i) in v.assertions" :key="i" class="px-4 py-3">
-              <div class="flex items-start gap-2.5">
-                <CheckCircle2 v-if="a.passed" class="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-                <XCircle v-else class="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
-                <div class="min-w-0 flex-1">
-                  <div class="flex items-center gap-2">
-                    <span class="rounded bg-ink-800 px-1.5 py-0.5 font-mono text-[11px] text-ink-300">{{ a.type }}</span>
-                    <span class="text-sm" :class="a.passed ? 'text-ink-200' : 'text-red-200'">{{ a.message }}</span>
-                  </div>
-                  <div v-if="!a.passed && (a.expected || a.actual)" class="mt-2 grid gap-2 md:grid-cols-2">
-                    <div>
-                      <div class="mb-1 text-[11px] font-medium uppercase tracking-wide text-ink-400">Expected</div>
-                      <CodeBlock :code="pretty(a.expected)" max-height="16rem" />
-                    </div>
-                    <div>
-                      <div class="mb-1 text-[11px] font-medium uppercase tracking-wide text-ink-400">Actual</div>
-                      <CodeBlock :code="pretty(a.actual)" max-height="16rem" />
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </li>
-          </ul>
-        </div>
+    <div class="grid items-start gap-4 lg:grid-cols-[13rem_minmax(0,1fr)]">
+      <nav class="card flex gap-1 overflow-x-auto p-2 lg:sticky lg:top-4 lg:block" aria-label="Parts of the test">
+        <button
+          v-for="n in nav" :key="n.v" type="button" :aria-current="view === n.v ? 'page' : undefined" @click="show(n.v)"
+          class="flex shrink-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition lg:w-full"
+          :class="[view === n.v ? 'bg-ink-700 text-white' : 'text-ink-300 hover:bg-ink-850 hover:text-ink-100', n.gap && 'lg:mt-3']"
+        >
+          <component :is="n.icon" class="h-4 w-4 shrink-0" :class="n.bad ? 'text-red-400' : view === n.v ? 'text-indigo-300' : 'text-ink-400'" />
+          <span class="whitespace-nowrap">{{ n.label }}</span>
+          <span class="ml-auto pl-2 font-mono text-[11px]" :class="n.bad ? 'text-red-300' : 'text-ink-400'">{{ n.info }}</span>
+        </button>
+      </nav>
 
-        <div v-if="v.services.length" class="card overflow-hidden">
-          <div class="card-header"><h2 class="card-title">Services</h2></div>
-          <div class="overflow-x-auto">
+      <section class="card min-w-0 overflow-hidden" :aria-label="current?.label">
+        <div class="card-header"><h2 class="card-title">{{ current?.label }}</h2></div>
+
+        <StepList v-if="view === 'setup'" key="setup" :steps="inPhase('setup')" :test-id="id" :selected="route.query.step" @select="(s) => openStep('setup', s)" />
+        <StepList v-else-if="view === 'execute'" key="execute" :steps="inPhase('execute')" :test-id="id" selected="execute" />
+        <StepList v-else-if="view === 'teardown'" key="teardown" :steps="inPhase('teardown')" :test-id="id" :selected="route.query.step" @select="(s) => openStep('teardown', s)" />
+        <AssertionList v-else-if="view === 'assertions'" :view="v" :artifact-url="artifactUrl" />
+        <DatabaseChanges v-else-if="view === 'database'" :diffs="databases" />
+        <ArtifactBrowser v-else-if="view === 'artifacts'" :artifacts="v.artifacts" :services="t.definition?.services || v.services" :url="artifactUrl" :changed="changed" :selected="route.query.file" :layout="route.query.layout" @select="(f, auto) => show('artifacts', { layout: route.query.layout, file: f || undefined }, auto)" @layout="(l) => show('artifacts', { layout: l, file: route.query.file }, true)" />
+        <LogView v-else-if="view === 'logs'" :logs="logs" :pending="unfinished" />
+        <StepTimeline v-else-if="view === 'timeline'" :steps="steps" @open="(s) => show(phaseOf(s.name), { step: s.name })" />
+
+        <div v-else-if="view === 'environment'">
+          <EmptyState v-if="!v.services.length" title="No services" text="No service has started for this test." />
+          <div v-else class="overflow-x-auto">
             <table class="table">
-              <thead><tr><th>Service</th><th>Image</th><th class="text-right">Pull/resolve</th><th class="text-right">Start</th><th class="text-right">Healthy</th><th class="text-right">Total</th></tr></thead>
+              <thead><tr><th>Service</th><th>Image</th><th class="text-right">Image ready</th><th class="text-right">Start</th><th class="text-right">Healthy</th><th class="text-right">Total</th></tr></thead>
               <tbody>
                 <tr v-for="s in v.services" :key="s.name">
                   <td class="font-medium">{{ s.name }}</td>
-                  <td class="max-w-xs truncate font-mono text-xs text-ink-300" :title="s.image">{{ s.image }}</td>
-                  <td class="text-right font-mono text-xs text-ink-400">{{ duration(s.image_resolve_ms) }}</td>
-                  <td class="text-right font-mono text-xs text-ink-400">{{ duration(s.container_start_ms) }}</td>
-                  <td class="text-right font-mono text-xs text-ink-400">{{ duration(s.health_check_ms) }}</td>
-                  <td class="text-right font-mono text-xs text-ink-200">{{ duration(s.duration_ms) }}</td>
+                  <td class="max-w-md truncate font-mono text-xs text-ink-300" :title="s.image">{{ s.image }}</td>
+                  <td v-for="k in ['image_resolve_ms', 'container_start_ms', 'health_check_ms', 'duration_ms']" :key="k" class="text-right font-mono text-xs text-ink-300">{{ duration(s[k]) }}</td>
                 </tr>
               </tbody>
             </table>
           </div>
-        </div>
-      </div>
-
-      <div class="space-y-4">
-        <div class="card p-4">
-          <h2 class="card-title mb-3">Phases</h2>
-          <dl class="space-y-2 text-sm">
-            <div v-for="[k, label] in [['services_ms','Services'],['setup_ms','Setup'],['execution_ms','Execution'],['assertion_ms','Assertions'],['teardown_ms','Teardown'],['cleanup_ms','Cleanup']]" :key="k" class="flex justify-between">
-              <dt class="text-ink-400">{{ label }}</dt><dd class="font-mono text-xs text-ink-200">{{ v.phases[k] ? duration(v.phases[k]) : '—' }}</dd>
-            </div>
-          </dl>
-        </div>
-        <div class="card">
-          <div class="card-header"><h2 class="card-title">Attempts</h2></div>
+          <div class="border-t border-ink-700/70 px-4 pb-1 pt-4"><h3 class="card-title">Attempts</h3></div>
           <ul class="divide-y divide-ink-800">
             <li v-for="j in v.attempts" :key="j.id" class="px-4 py-2.5 text-xs">
               <div class="flex items-center gap-2">
                 <StatusBadge :status="j.result || j.status" size="sm" />
                 <span class="font-mono text-ink-400">job #{{ j.id }}</span>
-                <span v-if="j.retry_count" class="text-amber-300">retry {{ j.retry_count }}</span>
+                <span class="text-ink-400">{{ j.worker_id || 'unassigned' }} · {{ ago(j.created_at) }}</span>
                 <span class="ml-auto font-mono text-ink-400">{{ j.duration_ms ? duration(j.duration_ms) : '' }}</span>
               </div>
-              <div class="mt-1 text-ink-400">{{ j.worker_id || 'unassigned' }} · {{ ago(j.created_at) }}</div>
-              <div v-if="j.error_message" class="mt-1 line-clamp-3 font-mono text-red-300/90">{{ j.error_message }}</div>
+              <div v-if="j.error_message" class="mt-1 line-clamp-3 font-mono text-red-300">{{ j.error_message }}</div>
             </li>
           </ul>
         </div>
-      </div>
-    </div>
 
-    <!-- HTTP -->
-    <div v-else-if="tab === 'http'" class="space-y-4">
-      <EmptyState v-if="!v.http.length" title="No HTTP exchanges" />
-      <div v-for="h in v.http" :key="h.step" class="card overflow-hidden">
-        <div class="card-header">
-          <div class="flex min-w-0 items-center gap-2">
-            <span class="rounded bg-ink-800 px-1.5 py-0.5 text-[11px] uppercase text-ink-400">{{ h.phase }}{{ h.phase !== 'execution' ? ' #' + h.sequence : '' }}</span>
-            <span class="font-mono text-xs font-semibold text-indigo-300">{{ h.method }}</span>
-            <span class="truncate font-mono text-xs text-ink-200">{{ h.url }}</span>
-          </div>
-          <div class="flex shrink-0 items-center gap-3 font-mono text-xs">
-            <span :class="statusCls(h.status_code)">{{ h.status_code || '—' }}</span>
-            <span class="text-ink-400">{{ duration(h.duration_ms) }}</span>
-          </div>
-        </div>
-        <div v-if="h.error" class="border-b border-ink-700/70 bg-red-500/5 px-4 py-2 font-mono text-xs text-red-300">{{ h.error }}</div>
-        <div class="grid gap-4 p-4 lg:grid-cols-2">
-          <div class="min-w-0 space-y-2">
-            <div class="text-[11px] font-medium uppercase tracking-wide text-ink-400">Request</div>
-            <CodeBlock v-if="h.request_headers" :code="headersText(h.request_headers)" max-height="10rem" />
-            <CodeBlock v-if="h.request_body" :code="pretty(h.request_body)" />
-            <div v-if="!h.request_headers && !h.request_body" class="text-xs text-ink-500">No headers or body.</div>
-          </div>
-          <div class="min-w-0 space-y-2">
-            <div class="text-[11px] font-medium uppercase tracking-wide text-ink-400">Response</div>
-            <CodeBlock v-if="h.response_headers" :code="headersText(h.response_headers)" max-height="10rem" />
-            <CodeBlock :code="pretty(h.response_body) || '(empty body)'" />
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- CLI -->
-    <div v-else-if="tab === 'cli'" class="space-y-4">
-      <EmptyState v-if="!v.cli.length" title="No CLI executions" />
-      <div v-for="c in v.cli" :key="c.step" class="card overflow-hidden">
-        <div class="card-header">
-          <div class="flex min-w-0 items-center gap-2">
-            <span class="rounded bg-ink-800 px-1.5 py-0.5 text-[11px] uppercase text-ink-400">{{ c.phase }}{{ c.phase !== 'execution' ? ' #' + c.sequence : '' }}</span>
-            <span class="text-xs text-ink-400">{{ c.service }}</span>
-            <span class="truncate font-mono text-xs text-ink-100">$ {{ c.command }}</span>
-          </div>
-          <div class="flex shrink-0 items-center gap-3 font-mono text-xs">
-            <span :class="c.exit_code === 0 ? 'text-emerald-300' : 'text-red-300'">exit {{ c.exit_code }}</span>
-            <span class="text-ink-400">{{ duration(c.duration_ms) }}</span>
-          </div>
-        </div>
-        <div class="space-y-3 p-4">
-          <div v-if="c.working_dir" class="text-xs text-ink-400">cwd <span class="font-mono text-ink-200">{{ c.working_dir }}</span></div>
-          <div>
-            <div class="mb-1 text-[11px] font-medium uppercase tracking-wide text-ink-400">stdout</div>
-            <CodeBlock :code="c.stdout || '(empty)'" />
-          </div>
-          <div v-if="c.stderr">
-            <div class="mb-1 text-[11px] font-medium uppercase tracking-wide text-ink-400">stderr</div>
-            <CodeBlock :code="c.stderr" />
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Timeline -->
-    <div v-else-if="tab === 'timeline'" class="card overflow-hidden">
-      <div class="card-header">
-        <h2 class="card-title">Step timeline</h2>
-        <span v-if="timeline" class="font-mono text-xs text-ink-400">{{ duration(timeline.span) }}</span>
-      </div>
-      <EmptyState v-if="!v.steps.length" title="No steps yet" text="The job has not been picked up by a worker." />
-      <div v-else class="divide-y divide-ink-800">
-        <div v-for="s in (timeline ? timeline.rows : v.steps)" :key="s.name" class="grid grid-cols-[12rem_1fr_5rem] items-center gap-3 px-4 py-2">
-          <div class="flex min-w-0 items-center gap-2">
-            <StatusIcon :status="s.status === 'completed' ? 'passed' : s.status" />
-            <div class="min-w-0">
-              <div class="truncate font-mono text-xs text-ink-100">{{ s.name }}</div>
-              <div class="truncate text-[11px] text-ink-500">{{ s.instruction }}{{ s.run === 'always' ? ' · always' : '' }}</div>
-            </div>
-          </div>
-          <div class="relative h-5 rounded bg-ink-850">
-            <div v-if="s.width" class="absolute top-1 h-3 rounded" :class="barColor(s.status)" :style="{ left: s.left + '%', width: s.width + '%' }" :title="s.error || ''" />
-          </div>
-          <div class="text-right font-mono text-xs text-ink-400">{{ s.duration_ms ? duration(s.duration_ms) : '' }}</div>
-          <div v-if="s.error" class="col-span-3 -mt-1 pl-6 font-mono text-[11px] text-red-300">{{ s.error }}</div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Logs -->
-    <div v-else-if="tab === 'logs'" class="card overflow-hidden">
-      <div class="card-header">
-        <input v-model="logFilter" class="input max-w-xs py-1" placeholder="Filter logs…" />
-        <label class="flex items-center gap-2 text-xs text-ink-400"><input v-model="followLogs" type="checkbox" class="accent-indigo-500" />Follow</label>
-      </div>
-      <div ref="logBox" class="max-h-[70vh] overflow-auto bg-ink-950 p-2 font-mono text-xs leading-relaxed">
-        <div v-if="!filteredLogs.length" class="p-6 text-center text-ink-500">No log entries{{ t.status === 'pending' ? ' — test is queued' : '' }}.</div>
-        <div v-for="(l, i) in filteredLogs" :key="i" class="flex gap-3 rounded px-2 hover:bg-ink-900">
-          <span class="shrink-0 whitespace-pre text-ink-500">{{ fmtRel(l.relative_ms) }}</span>
-          <span class="w-12 shrink-0 uppercase" :class="levelCls(l.level)">{{ l.level }}</span>
-          <span v-if="l.service" class="shrink-0 text-violet-300">{{ l.service }}</span>
-          <span v-if="l.step" class="shrink-0 text-sky-300/80">{{ l.step }}</span>
-          <span v-if="l.action" class="shrink-0 text-ink-400">{{ l.action }}</span>
-          <span class="min-w-0 whitespace-pre-wrap break-words text-ink-200">{{ l.message }}</span>
-        </div>
-      </div>
-    </div>
-
-    <!-- Artifacts -->
-    <div v-else-if="tab === 'artifacts'" class="space-y-4">
-      <div class="card overflow-hidden">
-        <EmptyState v-if="!v.artifacts.length" title="No artifacts" text="Service logs and files declared as artifacts are uploaded here." />
-        <table v-else class="table">
-          <thead><tr><th>Name</th><th class="text-right">Size</th><th class="w-32"></th></tr></thead>
-          <tbody>
-            <tr v-for="a in v.artifacts" :key="a.name">
-              <td class="font-mono text-xs">{{ a.name }}</td>
-              <td class="text-right font-mono text-xs text-ink-400">{{ bytes(a.size) }}</td>
-              <td class="text-right">
-                <div class="flex justify-end gap-1">
-                  <button class="btn btn-sm" @click="openArtifact(a)"><Eye class="h-3.5 w-3.5" />View</button>
-                  <a class="btn btn-sm" :href="artifactUrl(a, true)"><ArrowDownToLine class="h-3.5 w-3.5" /></a>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div v-if="preview" class="card overflow-hidden">
-        <div class="card-header"><h2 class="card-title font-mono">{{ preview.name }}</h2><button class="btn btn-sm" @click="preview = null">Close</button></div>
-        <div class="p-4"><CodeBlock :code="preview.text" max-height="60vh" /></div>
-      </div>
-    </div>
-
-    <!-- Definition -->
-    <div v-else-if="tab === 'definition'" class="card p-4">
-      <CodeBlock :code="definition" max-height="75vh" />
+        <TestDefinition v-else-if="view === 'definition'" :view="v" />
+      </section>
     </div>
   </template>
 </template>

@@ -14,16 +14,18 @@ import Spinner from '../components/Spinner.vue'
 import Modal from '../components/Modal.vue'
 import RunPerformance from '../components/RunPerformance.vue'
 import { toast, toastError } from '../components/toast'
+import { useQuery } from '../lib/query'
 
 const props = defineProps({ id: String })
 const router = useRouter()
 const data = ref(null)
-const filter = ref('all')
-const q = ref('')
+const filter = useQuery('status', 'all', { push: true })
+const q = useQuery('q')
 const confirmDelete = ref(false)
 const tick = ref(0)
 const cloudUse = ref(null)
-const showPerformance = ref(false)
+const performance = useQuery('performance')
+const showPerformance = computed({ get: () => performance.value === '1', set: (on) => { performance.value = on ? '1' : '' } })
 
 async function loadCloudUse() {
   try {

@@ -1,7 +1,7 @@
 <script setup>
 import { ref } from 'vue'
 import { Copy, Check } from 'lucide-vue-next'
-const props = defineProps({ text: String, label: String })
+const props = defineProps({ text: String, label: String, icon: Boolean })
 const done = ref(false)
 async function copy() {
   try {
@@ -20,9 +20,9 @@ async function copy() {
 </script>
 
 <template>
-  <button class="btn btn-sm" type="button" @click="copy" :title="label || 'Copy'">
+  <button :class="icon ? 'icon-btn' : 'btn btn-sm'" type="button" :title="label || 'Copy'" :aria-label="label || 'Copy'" @click.stop="copy">
     <Check v-if="done" class="h-3.5 w-3.5 text-emerald-400" />
     <Copy v-else class="h-3.5 w-3.5" />
-    <span v-if="label">{{ done ? 'Copied' : label }}</span>
+    <span v-if="label && !icon">{{ done ? 'Copied' : label }}</span>
   </button>
 </template>

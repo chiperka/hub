@@ -135,6 +135,7 @@ func (s *Server) Handler() http.Handler {
 	u("GET /api/tests/{id}", s.handleTestGet)
 	u("GET /api/tests/{id}/logs", s.handleTestLogs)
 	u("GET /api/tests/{id}/artifacts/{name...}", s.handleTestArtifact)
+	u("GET /api/tests/{id}/http/{step}/body", s.handleTestHTTPBody)
 	u("POST /api/tests/{id}/rerun", s.handleTestRerun)
 
 	u("GET /api/workers", s.handleWorkerList)

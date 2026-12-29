@@ -41,6 +41,13 @@ type AssertionView struct {
 	Actual     string `json:"actual"`
 	Message    string `json:"message"`
 	DurationMs int64  `json:"duration_ms"`
+
+	// What the UI needs to show a snapshot difference: the snapshot in the run's
+	// uploads and what it was compared with (response, stdout, stderr or artifact).
+	Snapshot   string `json:"snapshot,omitempty"`
+	SnapshotOf string `json:"snapshot_of,omitempty"`
+	Artifact   string `json:"artifact,omitempty"`
+	JSONPath   string `json:"json_path,omitempty"`
 }
 
 type HTTPExchangeView struct {
@@ -54,6 +61,9 @@ type HTTPExchangeView struct {
 	StatusCode      int               `json:"status_code"`
 	ResponseHeaders any               `json:"response_headers,omitempty"`
 	ResponseBody    string            `json:"response_body,omitempty"`
+	ResponseSize    int64             `json:"response_size"`
+	ResponseBinary  bool              `json:"response_binary,omitempty"`
+	ResponseDamaged bool              `json:"response_damaged,omitempty"` // binary, from a worker that did not keep its bytes
 	DurationMs      int64             `json:"duration_ms"`
 	Error           string            `json:"error,omitempty"`
 }
@@ -79,6 +89,14 @@ type ServiceView struct {
 	ImageResolveMs   int64  `json:"image_resolve_ms"`
 	ContainerStartMs int64  `json:"container_start_ms"`
 	HealthCheckMs    int64  `json:"health_check_ms"`
+	ImageInfo        any    `json:"image_info,omitempty"` // as the worker described it, since 2.13
+}
+
+// TestFile is a file of the project that the test needs, such as a snapshot.
+type TestFile struct {
+	Path    string `json:"path"`
+	Size    int64  `json:"size"`
+	Missing bool   `json:"missing,omitempty"`
 }
 
 type Phases struct {
@@ -101,6 +119,7 @@ type TestView struct {
 	CLI        []CLIExecutionView   `json:"cli"`
 	Services   []ServiceView        `json:"services"`
 	Artifacts  []store.Artifact     `json:"artifacts"`
+	Files      []TestFile           `json:"files"`
 	Phases     Phases               `json:"phases"`
 	Progress   []store.StepProgress `json:"progress"`
 }
@@ -169,6 +188,7 @@ func (s *Server) buildTestView(ctx context.Context, t *store.Test) *TestView {
 				})
 			}
 		}
+		describeAssertions(v.Assertions, t.Definition)
 		v.Phases.Assertion = r.Duration
 	}
 	if r, ok := results["start_services"]; ok {
@@ -179,7 +199,7 @@ func (s *Server) buildTestView(ctx context.Context, t *store.Test) *TestView {
 				v.Services = append(v.Services, ServiceView{
 					Name: name, Image: str(m["image"]), DurationMs: num(m["duration_ms"]),
 					ImageResolveMs: num(m["image_resolve_duration_ms"]), ContainerStartMs: num(m["container_start_duration_ms"]),
-					HealthCheckMs: num(m["health_check_duration_ms"]),
+					HealthCheckMs: num(m["health_check_duration_ms"]), ImageInfo: m["image_info"],
 				})
 			}
 			sort.Slice(v.Services, func(i, j int) bool { return v.Services[i].Name < v.Services[j].Name })
@@ -222,6 +242,7 @@ func (s *Server) buildTestView(ctx context.Context, t *store.Test) *TestView {
 				StatusCode: int(num(r.Data["status_code"])), ResponseHeaders: r.Data["headers"], ResponseBody: str(r.Data["body"]),
 				DurationMs: r.Duration, Error: r.Error,
 			}
+			setResponseKind(&ex, r.Data)
 			if h, ok := params["headers"].(map[string]any); ok {
 				ex.RequestHeaders = map[string]string{}
 				for k, val := range h {

@@ -1,6 +1,7 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { useQuery } from '../lib/query'
 import { ListOrdered } from 'lucide-vue-next'
 import { api } from '../api'
 import { refreshOn } from '../live'
@@ -11,7 +12,7 @@ import EmptyState from '../components/EmptyState.vue'
 import Spinner from '../components/Spinner.vue'
 
 const router = useRouter()
-const tab = ref('active')
+const tab = useQuery('tab', 'active', { push: true })
 const jobs = ref(null)
 const counts = ref({ pending: 0, active: 0 })
 const tick = ref(0)

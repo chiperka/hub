@@ -103,7 +103,14 @@ func (s *Server) handleTestGet(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.buildTestView(r.Context(), t))
+	v := s.buildTestView(r.Context(), t)
+	for i := range v.HTTP {
+		if v.HTTP[i].ResponseBinary { // the UI loads it from /http/{step}/body
+			v.HTTP[i].ResponseBody = ""
+		}
+	}
+	v.Files = s.testFiles(r.Context(), t)
+	writeJSON(w, http.StatusOK, v)
 }
 
 // GET /api/tests/{id}/logs[?job=] — structured worker logs as a JSON array.
@@ -151,6 +158,7 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, t *store.
 		writeError(w, http.StatusNotFound, "artifact not found")
 		return
 	}
+	protectContent(w, clean)
 	if r.URL.Query().Get("download") != "" {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filepath.Base(clean)))
 	} else if ct := guessTextType(clean); ct != "" {
