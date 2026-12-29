@@ -1,9 +1,10 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { LayoutDashboard, PlayCircle, ListOrdered, Server, Cloud, FolderKanban, Plug, Settings, LogOut, Menu, X, Activity } from 'lucide-vue-next'
+import { Activity, ChevronsUpDown, Cloud, FolderKanban, Gauge, LayoutDashboard, Library, ListOrdered, LogOut, Menu, PlayCircle, Plug, Server, Settings, SlidersHorizontal, X } from 'lucide-vue-next'
 import { api, session } from './api'
-import { connected, startLive } from './live'
+import { connected, refreshOn, startLive } from './live'
+import { loadProjects, project } from './lib/project'
 import Toasts from './components/Toasts.vue'
 
 const route = useRoute()
@@ -14,22 +15,37 @@ const mobileOpen = ref(false)
 watch(() => session.authenticated, (ok) => ok && startLive(), { immediate: true })
 watch(() => route.fullPath, () => (mobileOpen.value = false))
 
-const nav = [
-  { to: '/', label: 'Dashboard', icon: LayoutDashboard, exact: true },
-  { to: '/runs', label: 'Runs', icon: PlayCircle },
+const inProject = computed(() => {
+  if (!project.slug) return []
+  const base = `/projects/${project.slug}`
+  return [
+    { to: base, label: 'Overview', icon: LayoutDashboard, exact: true },
+    { to: `${base}/collection`, label: 'Collection', icon: Library },
+    { to: `${base}/runs`, label: 'Runs', icon: PlayCircle },
+    { to: `${base}/settings`, label: 'Settings', icon: SlidersHorizontal },
+  ]
+})
+const inHub = [
+  { to: '/', label: 'Dashboard', icon: Gauge, exact: true },
+  { to: '/projects', label: 'Projects', icon: FolderKanban, exact: true },
   { to: '/queue', label: 'Queue', icon: ListOrdered },
   { to: '/workers', label: 'Workers', icon: Server },
   { to: '/cloud', label: 'Cloud', icon: Cloud },
-  { to: '/projects', label: 'Projects', icon: FolderKanban },
   { to: '/connect', label: 'Connect CLI', icon: Plug },
   { to: '/service', label: 'Service', icon: Activity },
-  { to: '/settings', label: 'Settings', icon: Settings },
+  { to: '/settings', label: 'Hub settings', icon: Settings },
 ]
 
 function active(item) {
   if (item.exact) return route.path === item.to
-  if (item.to === '/runs') return route.path.startsWith('/runs') || route.path.startsWith('/tests')
+  if (item.to.endsWith('/runs') && /^\/(runs|tests)(\/|$)/.test(route.path)) return true
   return route.path.startsWith(item.to)
+}
+watch(() => session.authenticated, (ok) => ok && loadProjects().catch(() => {}), { immediate: true })
+refreshOn('runs', () => loadProjects().catch(() => {}), 5000)
+function switchProject(slug) {
+  const page = /^\/projects\/[^/]+(\/[^/]+)?/.exec(route.path)?.[1] || ''
+  router.push(`/projects/${slug}${page}`)
 }
 
 async function logout() {
@@ -57,15 +73,35 @@ async function logout() {
         </div>
         <button class="btn-ghost ml-auto rounded p-1 lg:hidden" @click="mobileOpen = false"><X class="h-4 w-4" /></button>
       </div>
-      <nav class="flex-1 space-y-0.5 px-3 py-2">
-        <router-link
-          v-for="item in nav" :key="item.to" :to="item.to"
-          class="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition"
-          :class="active(item) ? 'bg-ink-800 text-white' : 'text-ink-400 hover:bg-ink-850 hover:text-ink-100'"
-        >
-          <component :is="item.icon" class="h-4 w-4" :class="active(item) ? 'text-indigo-300' : ''" />
-          {{ item.label }}
-        </router-link>
+      <nav class="flex-1 overflow-y-auto px-3 py-2">
+        <div v-if="project.slug" class="mb-5 space-y-0.5">
+          <div class="relative mb-2">
+            <FolderKanban class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-indigo-300" />
+            <select class="input cursor-pointer appearance-none truncate py-2 pl-9 pr-8 font-medium" aria-label="Project" :value="project.slug" @change="switchProject($event.target.value)">
+              <option v-for="p in project.list || [{ slug: project.slug, name: project.slug }]" :key="p.slug" :value="p.slug">{{ p.name }}</option>
+            </select>
+            <ChevronsUpDown class="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" />
+          </div>
+          <router-link
+            v-for="item in inProject" :key="item.to" :to="item.to" :aria-current="active(item) ? 'page' : undefined"
+            class="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition"
+            :class="active(item) ? 'bg-ink-800 text-white' : 'text-ink-300 hover:bg-ink-850 hover:text-ink-100'"
+          >
+            <component :is="item.icon" class="h-4 w-4" :class="active(item) ? 'text-indigo-300' : 'text-ink-400'" />
+            {{ item.label }}
+          </router-link>
+        </div>
+        <div class="space-y-0.5">
+          <div class="px-3 pb-1 text-xs font-medium text-ink-400">Hub</div>
+          <router-link
+            v-for="item in inHub" :key="item.to" :to="item.to" :aria-current="active(item) ? 'page' : undefined"
+            class="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition"
+            :class="active(item) ? 'bg-ink-800 text-white' : 'text-ink-300 hover:bg-ink-850 hover:text-ink-100'"
+          >
+            <component :is="item.icon" class="h-4 w-4" :class="active(item) ? 'text-indigo-300' : 'text-ink-400'" />
+            {{ item.label }}
+          </router-link>
+        </div>
       </nav>
       <div class="border-t border-ink-800 p-3">
         <div class="flex items-center gap-2 px-2 py-1.5 text-xs text-ink-400">

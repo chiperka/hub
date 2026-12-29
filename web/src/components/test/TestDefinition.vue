@@ -1,12 +1,13 @@
 <script setup>
 import { computed } from 'vue'
-import { ChevronRight, Container } from 'lucide-vue-next'
+import { ChevronRight, Container, ExternalLink } from 'lucide-vue-next'
 import CodeView from '../CodeView.vue'
 import CopyButton from '../CopyButton.vue'
 import FilePreview from '../FilePreview.vue'
 import { bytes, dateTime } from '../../format'
 import { baseName, fileKind } from '../../lib/files'
 import { parseImage } from '../../lib/image'
+import { gitlabLinks } from '../../lib/gitlab'
 import { useQuery } from '../../lib/query'
 
 const props = defineProps({ view: Object })
@@ -24,6 +25,7 @@ const services = computed(() => {
 })
 const hasInfo = computed(() => services.value.some((s) => s.info))
 const url = (f) => `/api/runs/${props.view.test.run_id}/snapshots/${f.path.split('/').map(encodeURIComponent).join('/')}`
+const links = computed(() => gitlabLinks(props.view.run?.origin))
 const words = (list) => (list || []).join(' ')
 </script>
 
@@ -66,12 +68,12 @@ const words = (list) => (list || []).join(' ')
       <p v-if="!view.files?.length" class="text-sm text-ink-400">The test needs no files from the project.</p>
       <div v-else class="divide-y divide-ink-800 overflow-hidden rounded-lg border border-ink-700/70">
         <div v-for="f in view.files" :key="f.path">
-          <button type="button" class="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-ink-850 disabled:hover:bg-transparent" :disabled="f.missing" :aria-expanded="file === f.path" @click="file = file === f.path ? '' : f.path">
+          <div class="flex items-center hover:bg-ink-850"><button type="button" class="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left" :disabled="f.missing" :aria-expanded="file === f.path" @click="file = file === f.path ? '' : f.path">
             <ChevronRight class="h-4 w-4 shrink-0 text-ink-500 transition-transform" :class="[file === f.path && 'rotate-90', f.missing && 'invisible']" />
             <component :is="fileKind(f.path).icon" class="h-4 w-4 shrink-0" :class="fileKind(f.path).color" />
             <span class="min-w-0 flex-1"><span class="block font-mono text-xs text-ink-100">{{ baseName(f.path) }}</span><span class="block truncate font-mono text-[11px] text-ink-400" :title="f.path">{{ f.path }}</span></span>
             <span v-if="f.missing" class="badge badge-amber">not uploaded</span><span v-else class="font-mono text-xs text-ink-400">{{ bytes(f.size) }}</span>
-          </button>
+          </button><a v-if="links.file?.(f.path)" :href="links.file(f.path)" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm mr-2 shrink-0" title="Open in GitLab" :aria-label="`Open ${baseName(f.path)} in GitLab`"><ExternalLink class="h-3.5 w-3.5" /></a></div>
           <div v-if="file === f.path && !f.missing" class="border-t border-ink-800 p-3"><FilePreview :src="url(f)" :name="f.path" :size="f.size" /></div>
         </div>
       </div>

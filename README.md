@@ -40,6 +40,18 @@ chiperka test --cloud
 
 `CHIPERKA_CLOUD_URL` overrides `cloud.url` without editing the file.
 
+## Connect a project to GitLab
+
+In **project → Settings**, enter the address of the GitLab project and an access token (role Reporter, scopes `read_api`, `read_repository` and `read_registry`). Then:
+
+- **Collection** shows the tests of any branch as a tree with their last results, and runs all of them, a folder or a single test without CI.
+- Runs link to their branch, commit, merge request and CI job, and tests to their files. The CLI sends these since 1.10; for older ones the hub reads the commit from image names such as `…/my-branch:<commit>-app`.
+- Re-runs log in to the registry. Without a connection they cannot pull private images, because the hub forgets the login that CI sent when the run ends.
+
+Tests usually name their images by `$CHIPERKA_…` variables that CI sets. The settings list the variables the tests use and can fill in their values from the last CI run, with `{commit}` and `{branch}` as placeholders. The hub does not build images: a commit without them can be browsed, but not run.
+
+The hub only reads from GitLab. Tokens are encrypted with `secret.key` in the data directory and the API never returns them; workers get the registry one to pull images. With `CHIPERKA_AUTH=disabled`, anyone who can reach the hub can start runs.
+
 ## Add workers
 
 In **Workers → Add worker**, the hub creates a worker token and a ready-to-run command. Run it on any host with Docker:
@@ -90,7 +102,7 @@ Notes:
 | Variable | Default | Description |
 |---|---|---|
 | `CHIPERKA_ADDR` | `:8080` | Listen address |
-| `CHIPERKA_DATA_DIR` | `./data` (`/data` in Docker) | Database, snapshots, logs, artifacts |
+| `CHIPERKA_DATA_DIR` | `./data` (`/data` in Docker) | Database, snapshots, logs, artifacts, downloaded tests and the key for saved tokens |
 | `CHIPERKA_PUBLIC_URL` | derived from the request | External URL used in CLI/worker instructions |
 | `CHIPERKA_AUTH` | `enabled` | `disabled` = no login and no API token needed (workers without a token may join unless a join token is set) |
 | `CHIPERKA_ADMIN_EMAIL`, `CHIPERKA_ADMIN_PASSWORD` | – | Bootstrap admin when no user exists |

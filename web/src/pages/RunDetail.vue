@@ -9,10 +9,13 @@ import { money } from '../cloud'
 import PageHeader from '../components/PageHeader.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import StatusIcon from '../components/StatusIcon.vue'
+import RunOrigin from '../components/RunOrigin.vue'
 import RunProgress from '../components/RunProgress.vue'
 import Spinner from '../components/Spinner.vue'
 import Modal from '../components/Modal.vue'
 import RunPerformance from '../components/RunPerformance.vue'
+import { gitlabLinks } from '../lib/gitlab'
+import { selectProject } from '../lib/project'
 import { toast, toastError } from '../components/toast'
 import { useQuery } from '../lib/query'
 
@@ -39,6 +42,7 @@ refreshOn(['run_completed'], loadCloudUse, 1000)
 async function load() {
   try {
     data.value = await api.get(`/api/runs/${props.id}`)
+    selectProject(data.value.run.project)
   } catch (e) {
     if (e.status === 404) router.replace('/runs')
   }
@@ -62,6 +66,7 @@ const timer = setInterval(() => tick.value++, 1000)
 onBeforeUnmount(() => clearInterval(timer))
 
 const run = computed(() => data.value?.run)
+const links = computed(() => gitlabLinks(run.value?.origin))
 const tests = computed(() => data.value?.tests || [])
 const counts = computed(() => {
   const c = { all: tests.value.length, failed: 0, passed: 0, running: 0, pending: 0, other: 0 }
@@ -135,13 +140,13 @@ async function del() {
     <PageHeader>
       <template #eyebrow>
         <div class="mb-1 flex items-center gap-1 text-xs text-ink-400">
-          <router-link to="/runs" class="hover:text-ink-200">Runs</router-link>
-          <ChevronRight class="h-3 w-3" />
-          <router-link v-if="run.project" :to="`/runs?project=${run.project}`" class="hover:text-ink-200">{{ run.project }}</router-link>
+          <template v-if="run.project"><router-link :to="`/projects/${run.project}`" class="hover:text-ink-200">{{ run.project }}</router-link><ChevronRight class="h-3 w-3" /></template>
+          <router-link :to="run.project ? `/projects/${run.project}/runs` : '/runs'" class="hover:text-ink-200">Runs</router-link>
         </div>
       </template>
       <template #title><span class="font-mono">{{ run.id }}</span></template>
       <template #meta>
+        <div v-if="run.origin.commit" class="mt-2 text-sm text-ink-300"><RunOrigin :origin="run.origin" title /></div>
         <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-400">
           <StatusBadge :status="run.status" />
           <span :title="dateTime(run.started_at)">started {{ ago(run.started_at) }}</span>
@@ -205,7 +210,7 @@ async function del() {
         <div class="flex items-center gap-2 border-b border-ink-700/70 bg-ink-850/50 px-4 py-2">
           <FolderOpen class="h-4 w-4 text-ink-500" />
           <span class="text-sm font-medium">{{ g.name }}</span>
-          <span class="truncate font-mono text-[11px] text-ink-500">{{ g.file }}</span>
+          <component :is="links.file?.(g.file) ? 'a' : 'span'" :href="links.file?.(g.file) || undefined" target="_blank" rel="noopener noreferrer" class="truncate font-mono text-[11px] text-ink-400" :class="links.file?.(g.file) && 'hover:text-ink-100 hover:underline'" :title="links.file?.(g.file) ? 'Open in GitLab' : undefined">{{ g.file }}</component>
           <span class="ml-auto text-xs text-ink-400">{{ g.tests.length }}</span>
         </div>
         <router-link

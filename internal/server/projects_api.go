@@ -162,14 +162,29 @@ type projectSummary struct {
 	RepositoryURL string     `json:"repository_url"`
 	Connected     bool       `json:"connected"` // the hub can read the repository's tests
 	DefaultBranch string     `json:"default_branch"`
-	LastRun       *store.Run `json:"last_run"` // on the default branch, or any if none is known
+	LastRun       *store.Run `json:"last_run"` // the last large one on the default branch, or on any if none is known
+}
+
+// lastLargeRun passes over runs of a few tests, such as re-runs: they do not say
+// how the branch is doing. The runs come latest first.
+func lastLargeRun(runs []store.Run) *store.Run {
+	largest := 0
+	for _, r := range runs {
+		largest = max(largest, r.Total)
+	}
+	for i := range runs {
+		if runs[i].Total*2 > largest {
+			return &runs[i]
+		}
+	}
+	return nil
 }
 
 func (s *Server) summarize(ctx context.Context, p store.Project) projectSummary {
 	c := configOf(&p)
 	out := projectSummary{Project: p, RepositoryURL: c.Repository.URL, Connected: c.Repository.URL != "", DefaultBranch: s.defaultBranch(ctx, &p)}
-	if runs, _, err := s.store.ListRuns(ctx, store.RunFilter{ProjectID: p.ID, Branch: out.DefaultBranch, Limit: 1}); err == nil && len(runs) > 0 {
-		out.LastRun = &runs[0]
+	if runs, _, err := s.store.ListRuns(ctx, store.RunFilter{ProjectID: p.ID, Branch: out.DefaultBranch, Limit: 10}); err == nil {
+		out.LastRun = lastLargeRun(runs)
 	}
 	if out.RepositoryURL == "" && out.LastRun != nil {
 		out.RepositoryURL = out.LastRun.Origin.RepositoryURL

@@ -246,6 +246,15 @@ func TestProjectCollectionAndRun(t *testing.T) {
 	}
 }
 
+func TestLastLargeRun(t *testing.T) {
+	if lastLargeRun(nil) != nil {
+		t.Error("a run out of nothing")
+	}
+	if r := lastLargeRun([]store.Run{{ID: "rerun", Total: 1}, {ID: "full", Total: 100}, {ID: "older", Total: 99}}); r.ID != "full" {
+		t.Error(r.ID)
+	}
+}
+
 func TestGuessOrigin(t *testing.T) {
 	img := "registry.gitlab.com/geomat/app/server/feat-x:" + commitNew + "-php-test"
 	o := guessOrigin([]model.Service{{Image: "nginx"}, {Image: img}})

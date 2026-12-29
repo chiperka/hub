@@ -7,6 +7,7 @@ import { onLive, refreshOn, watchRun } from '../live'
 import { ago, dateTime, duration } from '../format'
 import PageHeader from '../components/PageHeader.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import RunOrigin from '../components/RunOrigin.vue'
 import Spinner from '../components/Spinner.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ArtifactBrowser from '../components/test/ArtifactBrowser.vue'
@@ -18,6 +19,8 @@ import StepTimeline from '../components/test/StepTimeline.vue'
 import TestDefinition from '../components/test/TestDefinition.vue'
 import { baseName } from '../lib/files'
 import { causeOf, describeStep, phaseOf } from '../lib/testview'
+import { gitlabLinks } from '../lib/gitlab'
+import { selectProject } from '../lib/project'
 import { toastError } from '../components/toast'
 
 const props = defineProps({ id: String })
@@ -32,7 +35,7 @@ async function load() {
   const id = props.id
   try {
     const view = await api.get(`/api/tests/${id}`)
-    if (id === props.id) v.value = view
+    if (id === props.id) { v.value = view; selectProject(view.run?.project) }
   } catch (e) {
     if (e.status === 404) router.replace('/runs')
   }
@@ -59,6 +62,7 @@ onLive('test_log', (ev) => { if (ev.test_id === testId.value) logs.value.push(..
 refreshOn('run_completed', load)
 
 const t = computed(() => v.value?.test)
+const links = computed(() => gitlabLinks(v.value?.run?.origin))
 const unfinished = computed(() => ['pending', 'running'].includes(t.value?.status))
 const steps = computed(() => (v.value?.steps || []).map((s) => describeStep(s, v.value)))
 const inPhase = (p) => steps.value.filter((s) => phaseOf(s.name) === p)
@@ -146,7 +150,7 @@ async function rerun() {
     <PageHeader :title="t.name">
       <template #eyebrow>
         <div class="mb-1 flex items-center gap-1 text-xs text-ink-400">
-          <router-link to="/runs" class="hover:text-ink-200">Runs</router-link>
+          <router-link :to="v.run?.project ? `/projects/${v.run.project}/runs` : '/runs'" class="hover:text-ink-200">Runs</router-link>
           <ChevronRight class="h-3 w-3" />
           <router-link :to="`/runs/${t.run_id}`" class="font-mono hover:text-ink-200">{{ t.run_id }}</router-link>
           <ChevronRight class="h-3 w-3" />
@@ -161,6 +165,8 @@ async function rerun() {
           <span v-if="t.worker_id">on <router-link to="/workers" class="link font-mono">{{ t.worker_id }}</router-link></span>
           <span v-if="t.started_at" :title="dateTime(t.started_at)">started {{ ago(t.started_at) }}</span>
           <button v-if="v.attempts.length > 1" type="button" class="text-amber-300 hover:underline" @click="show('environment')">{{ v.attempts.length }} attempts</button>
+          <RunOrigin v-if="v.run?.origin.commit" :origin="v.run.origin" />
+          <a v-if="links.file?.(t.suite_file)" :href="links.file(t.suite_file)" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-ink-200 hover:text-white hover:underline" :title="t.suite_file"><FileCode2 class="h-3.5 w-3.5 text-ink-400" />Test in GitLab</a>
           <span v-for="tag in t.tags" :key="tag" class="rounded bg-ink-800 px-1.5 py-0.5 text-[11px] text-ink-300">#{{ tag }}</span>
         </div>
       </template>
@@ -187,7 +193,7 @@ async function rerun() {
       </div>
     </div>
 
-    <div class="grid items-start gap-4 lg:grid-cols-[13rem_minmax(0,1fr)]">
+    <div class="grid items-start gap-4 lg:grid-cols-[14.5rem_minmax(0,1fr)]">
       <nav class="card flex gap-1 overflow-x-auto p-2 lg:sticky lg:top-4 lg:block" aria-label="Parts of the test">
         <button
           v-for="n in nav" :key="n.v" type="button" :aria-current="view === n.v ? 'page' : undefined" @click="show(n.v)"

@@ -7,18 +7,20 @@ import { refreshOn } from '../live'
 import { ago, dateTime, duration, runDuration } from '../format'
 import PageHeader from '../components/PageHeader.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import RunOrigin from '../components/RunOrigin.vue'
 import RunProgress from '../components/RunProgress.vue'
 import EmptyState from '../components/EmptyState.vue'
 import Spinner from '../components/Spinner.vue'
 
+const props = defineProps({ slug: String }) // without it, the runs of all projects
 const route = useRoute()
 const router = useRouter()
 const PAGE = 50
 
-const f = reactive({ project: route.query.project || '', status: route.query.status || '', q: route.query.q || '', page: 0 })
+const f = reactive({ branch: route.query.branch || '', status: route.query.status || '', q: route.query.q || '', page: 0 })
 const runs = ref(null)
 const total = ref(0)
-const projects = ref([])
+const branches = ref([])
 
 const statuses = [
   { v: '', label: 'All' },
@@ -30,7 +32,8 @@ const statuses = [
 
 async function load() {
   const p = new URLSearchParams({ limit: PAGE, offset: f.page * PAGE })
-  if (f.project) p.set('project', f.project)
+  if (props.slug) p.set('project', props.slug)
+  if (f.branch) p.set('branch', f.branch)
   if (f.status) p.set('status', f.status)
   if (f.q) p.set('q', f.q)
   const res = await api.get('/api/runs?' + p)
@@ -39,13 +42,13 @@ async function load() {
 }
 
 let qTimer
-watch(() => [f.project, f.status], () => { f.page = 0; sync(); load() })
+watch(() => [f.branch, f.status], () => { f.page = 0; sync(); load() })
 watch(() => f.q, () => { clearTimeout(qTimer); qTimer = setTimeout(() => { f.page = 0; sync(); load() }, 250) })
 watch(() => f.page, load)
 
 function sync() {
   const q = {}
-  if (f.project) q.project = f.project
+  if (f.branch) q.branch = f.branch
   if (f.status) q.status = f.status
   if (f.q) q.q = f.q
   router.replace({ query: q })
@@ -53,13 +56,13 @@ function sync() {
 
 onMounted(async () => {
   load()
-  projects.value = await api.get('/api/projects')
+  if (props.slug) branches.value = (await api.get(`/api/projects/${props.slug}`)).branches.map((b) => b.name)
 })
 refreshOn('runs', load, 600)
 </script>
 
 <template>
-  <PageHeader title="Runs" subtitle="Every test run submitted by the CLI or re-run from the UI." />
+  <PageHeader title="Runs" :subtitle="slug ? undefined : 'Runs of all projects.'" />
 
   <div class="mb-4 flex flex-wrap items-center gap-3">
     <div class="flex rounded-lg border border-ink-700 bg-ink-900 p-0.5">
@@ -69,13 +72,14 @@ refreshOn('runs', load, 600)
         :class="f.status === s.v ? 'bg-ink-700 text-white' : 'text-ink-400 hover:text-ink-100'"
       >{{ s.label }}</button>
     </div>
-    <select v-model="f.project" class="input w-auto min-w-40 py-1.5">
-      <option value="">All projects</option>
-      <option v-for="p in projects" :key="p.id" :value="p.slug">{{ p.slug }}</option>
+    <select v-if="branches.length || f.branch" v-model="f.branch" class="input w-auto min-w-40 max-w-72 py-1.5" aria-label="Branch">
+      <option value="">All branches</option>
+      <option v-if="f.branch && !branches.includes(f.branch)" :value="f.branch">{{ f.branch }}</option>
+      <option v-for="b in branches" :key="b" :value="b">{{ b }}</option>
     </select>
     <div class="relative ml-auto w-full sm:w-72">
       <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-500" />
-      <input v-model="f.q" class="input py-1.5 pl-9" placeholder="Search run id, project or test name…" />
+      <input v-model="f.q" class="input py-1.5 pl-9" placeholder="Search run, branch, commit or test…" />
     </div>
   </div>
 
@@ -88,7 +92,7 @@ refreshOn('runs', load, 600)
           <tr>
             <th class="w-32">Status</th>
             <th>Run</th>
-            <th class="hidden lg:table-cell">Project</th>
+            <th v-if="!slug" class="hidden lg:table-cell">Project</th>
             <th class="w-64">Progress</th>
             <th class="hidden text-right md:table-cell">Duration</th>
             <th class="hidden text-right md:table-cell">Started</th>
@@ -98,12 +102,14 @@ refreshOn('runs', load, 600)
           <tr v-for="r in runs" :key="r.id" class="clickable" @click="router.push(`/runs/${r.id}`)">
             <td><StatusBadge :status="r.status" /></td>
             <td>
-              <div class="font-mono text-xs text-ink-100">{{ r.id }}</div>
+              <div v-if="r.origin.commit" class="text-xs text-ink-100"><RunOrigin :origin="r.origin" :links="false" /></div>
+              <div v-if="r.origin.commit_title" class="mt-0.5 max-w-md truncate text-xs text-ink-300">{{ r.origin.commit_title }}</div>
+              <div class="font-mono" :class="r.origin.commit ? 'mt-0.5 text-[11px] text-ink-400' : 'text-xs text-ink-100'">{{ r.id }}</div>
               <div class="mt-0.5 text-[11px] text-ink-400">
                 {{ r.source }}<template v-if="r.created_by"> · {{ r.created_by }}</template><template v-if="r.version"> · cli {{ r.version }}</template>
               </div>
             </td>
-            <td class="hidden lg:table-cell"><span class="rounded-md bg-ink-800 px-2 py-0.5 text-xs text-ink-200">{{ r.project || '—' }}</span></td>
+            <td v-if="!slug" class="hidden lg:table-cell"><span class="rounded-md bg-ink-800 px-2 py-0.5 text-xs text-ink-200">{{ r.project || '—' }}</span></td>
             <td>
               <RunProgress :run="r" />
               <div class="mt-1 flex gap-3 text-[11px] text-ink-400">
