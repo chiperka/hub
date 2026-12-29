@@ -167,8 +167,12 @@ func (s *Store) ClaimJobs(ctx context.Context, workerID string, count, maxWeight
 
 		now := Now()
 		for _, id := range picked {
+			token, err := claimToken(ctx, tx, id, workerID, tokenFn)
+			if err != nil {
+				return err
+			}
 			if _, err := tx.ExecContext(ctx, `UPDATE jobs SET status=?,worker_id=?,token=?,claimed_at=? WHERE id=?`,
-				JobClaimed, workerID, tokenFn(), now, id); err != nil {
+				JobClaimed, workerID, token, now, id); err != nil {
 				return err
 			}
 			j, err := scanJob(tx.QueryRowContext(ctx, `SELECT `+jobCols+`,j.dag,j.step_results`+jobFrom+` WHERE j.id=?`, id), true)
@@ -180,6 +184,23 @@ func (s *Store) ClaimJobs(ctx context.Context, workerID string, count, maxWeight
 		return nil
 	})
 	return claimed, err
+}
+
+// claimToken returns the token a worker reports a job with. A job released by
+// ReleaseUnackedClaims keeps its token when the same worker gets it again. The
+// claims of a worker can reach the hub out of order: a late one released a job
+// the worker had just received and took it over with a new token, so the hub
+// refused every report of the running test until it timed out.
+func claimToken(ctx context.Context, tx *sql.Tx, jobID int64, workerID string, tokenFn func() string) (string, error) {
+	var last string
+	if err := tx.QueryRowContext(ctx, `SELECT token FROM jobs WHERE id=?`, jobID).Scan(&last); err != nil {
+		return "", err
+	}
+	suffix := "." + workerID // says whom the token was issued to
+	if strings.HasSuffix(last, suffix) {
+		return last, nil
+	}
+	return tokenFn() + suffix, nil
 }
 
 // claimCandidates lists pending jobs in the order they should run.
@@ -412,8 +433,9 @@ func (s *Store) ResetStaleClaims(ctx context.Context, before int64) (int64, erro
 }
 
 // ReleaseUnackedClaims returns the jobs the worker claimed but did not acknowledge to the queue.
+// The token stays, see claimToken.
 func (s *Store) ReleaseUnackedClaims(ctx context.Context, workerID string) (int64, error) {
-	res, err := s.db.ExecContext(ctx, `UPDATE jobs SET status=?,worker_id='',token='',claimed_at=0 WHERE worker_id=? AND status=?`,
+	res, err := s.db.ExecContext(ctx, `UPDATE jobs SET status=?,worker_id='',claimed_at=0 WHERE worker_id=? AND status=?`,
 		JobPending, workerID, JobClaimed)
 	if err != nil {
 		return 0, err

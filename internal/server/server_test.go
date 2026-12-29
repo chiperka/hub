@@ -462,3 +462,47 @@ func TestNextClaimFreesJobsOfLostOne(t *testing.T) {
 		t.Fatalf("a running job was handed out again")
 	}
 }
+
+// The claims of one worker can reach the hub out of order. The late one releases
+// a job the worker has just received and takes it over; the worker still runs it
+// with what it got first, so its reports must be accepted.
+func TestLateClaimKeepsJobTokenOfItsWorker(t *testing.T) {
+	h := newHarness(t)
+	var prov struct{ Token string }
+	h.do("POST", "/api/workers", "", map[string]string{"name": "w"}, &prov)
+	var reg struct {
+		WorkerID string `json:"worker_id"`
+	}
+	h.do("POST", "/api/workers/register", prov.Token, map[string]any{"hostname": "h", "concurrency": 2, "capacity": 4}, &reg)
+	var req map[string]any
+	json.Unmarshal([]byte(suiteJSON), &req)
+	h.do("POST", "/api/runs", "", req, nil)
+
+	type claimed struct {
+		Jobs []struct {
+			ID    string `json:"job_id"`
+			Token string `json:"token"`
+		}
+	}
+	claim := func() (out claimed) {
+		h.do("POST", "/api/jobs/claim", prov.Token, map[string]any{"worker_id": reg.WorkerID, "count": 1, "timeout_ms": 200, "available_capacity": 4}, &out)
+		return out
+	}
+	received, late := claim(), claim() // nobody reads the answer to the late one
+	if len(received.Jobs) != 1 || len(late.Jobs) != 1 || received.Jobs[0].ID != late.Jobs[0].ID {
+		t.Fatalf("both claims must get the same job: %+v %+v", received, late)
+	}
+	job := received.Jobs[0]
+	var ack struct {
+		JobIDs []string `json:"job_ids"`
+	}
+	h.do("POST", "/api/jobs/ack", prov.Token, map[string]any{"worker_id": reg.WorkerID, "job_ids": []string{job.ID}}, &ack)
+	if code := h.do("POST", "/api/jobs/"+job.ID+"/progress/batch", job.Token, map[string]any{"steps": []map[string]any{
+		{"step": "execute", "status": "completed", "duration_ms": 1},
+	}}, nil); code >= 300 {
+		t.Fatalf("progress of the running job: %d", code)
+	}
+	if code := h.do("POST", "/api/jobs/"+job.ID+"/complete", job.Token, map[string]any{"status": "passed", "duration_ms": 1}, nil); code >= 300 {
+		t.Fatalf("completion of the running job: %d", code)
+	}
+}
