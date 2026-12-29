@@ -126,6 +126,10 @@ func (s *Server) handleWorkerHeartbeat(w http.ResponseWriter, r *http.Request) {
 		ID           string `json:"id"`
 		ActiveTests  int    `json:"active_tests"`
 		CurrentRunID string `json:"current_run_id"`
+		Samples      []struct {
+			AgeMs int64 `json:"age_ms"`
+			store.WorkerSample
+		} `json:"samples"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
@@ -136,6 +140,15 @@ func (s *Server) handleWorkerHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		storeError(w, err)
 		return
+	}
+	now := store.Now()
+	samples := make([]store.WorkerSample, 0, len(req.Samples))
+	for _, smp := range req.Samples[max(0, len(req.Samples)-maxSamplesPerHeartbeat):] {
+		smp.TS = now - max(smp.AgeMs, 0) // by the hub's clock
+		samples = append(samples, smp.WorkerSample)
+	}
+	if err := s.store.AddWorkerSamples(r.Context(), wk.ID, samples); err != nil {
+		s.log.Warn("worker metrics not stored", "worker", wk.ID, "err", err) // the heartbeat itself counts
 	}
 	if revived || wk.ActiveTests != req.ActiveTests {
 		s.changed("workers")

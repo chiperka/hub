@@ -188,7 +188,7 @@ func Open(path string) (*Store, error) {
 	// A separate read-only pool beside it was tried in 1.4.7 and stalled every
 	// write in production with 4 cloud servers, so reads stay here too.
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema + cloudSchema); err != nil {
+	if _, err := db.Exec(schema + cloudSchema + performanceSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}

@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, ref } from 'vue'
-import { Plus, Server, Pause, Play, KeyRound, Trash2, Pencil, Cpu, Container } from 'lucide-vue-next'
+import { Plus, Server, Pause, Play, KeyRound, Trash2, Pencil, Cpu, Container, Activity } from 'lucide-vue-next'
 import { api } from '../api'
 import { refreshOn } from '../live'
 import { ago } from '../format'
@@ -12,6 +12,7 @@ import Spinner from '../components/Spinner.vue'
 import Modal from '../components/Modal.vue'
 import CodeBlock from '../components/CodeBlock.vue'
 import CopyButton from '../components/CopyButton.vue'
+import WorkerLoad from '../components/WorkerLoad.vue'
 import { toast, toastError } from '../components/toast'
 
 const workers = ref(null)
@@ -21,6 +22,7 @@ const creds = ref(null) // { worker, token, commands }
 const credTab = ref('docker')
 const confirm = ref(null)
 const renaming = ref(null)
+const loadOf = ref(null)
 
 async function load() { workers.value = await api.get('/api/workers') }
 onMounted(load)
@@ -111,6 +113,7 @@ async function rename() {
         <button class="btn btn-ghost btn-sm" @click="togglePause(w)">
           <component :is="w.paused ? Play : Pause" class="h-3.5 w-3.5" />{{ w.paused ? 'Resume' : 'Pause' }}
         </button>
+        <button class="btn btn-ghost btn-sm" @click="loadOf = w"><Activity class="h-3.5 w-3.5" />Load</button>
         <button class="btn btn-ghost btn-sm" @click="renaming = { id: w.id, name: w.name }"><Pencil class="h-3.5 w-3.5" />Rename</button>
         <template v-if="!w.is_local">
           <button class="btn btn-ghost btn-sm" @click="confirm = { kind: 'rotate', w }"><KeyRound class="h-3.5 w-3.5" />Token</button>
@@ -119,6 +122,8 @@ async function rename() {
       </div>
     </div>
   </div>
+
+  <WorkerLoad v-if="loadOf" :worker="loadOf" @close="loadOf = null" />
 
   <Modal v-if="adding" title="Add worker" @close="adding = false">
     <form @submit.prevent="provision" class="space-y-3">

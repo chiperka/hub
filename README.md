@@ -182,6 +182,8 @@ chiperka-worker ◀── claim, progress, results ──▶ │ SQLite+files �
   - disk use of the database, its WAL and the data directories.
   The same data is at `GET /api/service`.
 - **Phases.** The requests table splits worker requests into phases: `auth`, `db`, `disk`, `receive+disk` and `finish`. It shows whether time goes to the database, the disk or the network.
+- **Worker load.** Workers since 2.12.0 measure their machine every 5 s and send it with the heartbeat: CPU, memory, disk, waiting tasks and taken slots. Workers → Load shows the last hour (`GET /api/workers/{id}/metrics`); the hub keeps 14 days.
+- **Run performance.** The Performance button of a run shows where its time went: parts of the tests, the most expensive commands, service starts, slowest tests and the load of each worker (`GET /api/runs/{id}/performance`).
 - **Log summary.** Every 30 s with traffic, the hub logs a `metrics` line with the busiest routes, database waits and tunnel throughput.
 - **Stalls.** When a request runs for over 30 s, the hub writes all goroutine stacks to `<data>/debug/stall-*.txt`, at most every 5 min.
 - **Profiling.** `/debug/pprof/` is available to signed-in users, and `/api/debug/metrics` returns the raw counters.

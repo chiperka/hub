@@ -62,6 +62,7 @@ func (s *Server) checkQueue(ctx context.Context) {
 
 func (s *Server) retention(ctx context.Context) {
 	s.store.PurgeExpiredSessions(ctx)
+	s.store.PruneWorkerSamples(ctx, store.Now()-workerSampleTTL.Milliseconds())
 	if n, err := s.store.DeleteStaleJoinedWorkers(ctx, store.Now()-joinedWorkerTTL.Milliseconds()); err == nil && n > 0 {
 		s.log.Info("removed long-offline joined workers", "count", n)
 		s.changed("workers")

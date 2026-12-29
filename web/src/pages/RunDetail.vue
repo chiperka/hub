@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, toRef } from 'vue'
 import { useRouter } from 'vue-router'
-import { Square, RotateCcw, Download, Trash2, Search, ChevronRight, FileText, FileCode2, Archive, FolderOpen } from 'lucide-vue-next'
+import { Square, RotateCcw, Download, Trash2, Search, ChevronRight, FileText, FileCode2, Archive, FolderOpen, Gauge } from 'lucide-vue-next'
 import { api } from '../api'
 import { onLive, refreshOn, watchRun } from '../live'
 import { ago, dateTime, duration, runDuration } from '../format'
@@ -12,6 +12,7 @@ import StatusIcon from '../components/StatusIcon.vue'
 import RunProgress from '../components/RunProgress.vue'
 import Spinner from '../components/Spinner.vue'
 import Modal from '../components/Modal.vue'
+import RunPerformance from '../components/RunPerformance.vue'
 import { toast, toastError } from '../components/toast'
 
 const props = defineProps({ id: String })
@@ -22,6 +23,7 @@ const q = ref('')
 const confirmDelete = ref(false)
 const tick = ref(0)
 const cloudUse = ref(null)
+const showPerformance = ref(false)
 
 async function loadCloudUse() {
   try {
@@ -156,6 +158,7 @@ async function del() {
         <button v-if="run.failed + run.errored + run.cancelled > 0" class="btn btn-primary" @click="rerun(true)"><RotateCcw class="h-4 w-4" />Re-run failed</button>
         <button class="btn" @click="rerun(false)"><RotateCcw class="h-4 w-4" />Re-run all</button>
       </template>
+      <button class="btn" :class="showPerformance && 'bg-ink-700'" @click="showPerformance = !showPerformance"><Gauge class="h-4 w-4" />Performance</button>
       <div class="group relative">
         <button class="btn"><Download class="h-4 w-4" />Reports</button>
         <div class="invisible absolute right-0 z-10 mt-1 w-52 rounded-lg border border-ink-700 bg-ink-850 p-1 opacity-0 shadow-xl transition group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100">
@@ -178,6 +181,8 @@ async function del() {
       </div>
       <RunProgress :run="run" height="h-2" class="mt-4" />
     </div>
+
+    <RunPerformance v-if="showPerformance" :key="`${run.id}-${run.completed_at}`" :run-id="run.id" />
 
     <div class="mb-3 flex flex-wrap items-center gap-3">
       <div class="flex rounded-lg border border-ink-700 bg-ink-900 p-0.5">
