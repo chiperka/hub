@@ -153,6 +153,7 @@ func main() {
 		log.Warn("authentication is DISABLED (CHIPERKA_AUTH=disabled) — do not expose this instance publicly")
 	}
 
+	go srv.BackfillOrigins(ctx)
 	go srv.RunMonitor(ctx)
 	go srv.RunMetrics(ctx)
 	if scaler.Configured() {

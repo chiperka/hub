@@ -195,11 +195,20 @@ func Open(path string) (*Store, error) {
 	// Columns added after a table was first created; CREATE TABLE IF NOT EXISTS skips them.
 	for _, c := range []struct{ table, column, def string }{
 		{"cloud_servers", "price_unknown", "INTEGER NOT NULL DEFAULT 0"},
+		{"projects", "config", "TEXT NOT NULL DEFAULT ''"},
+		{"projects", "secrets", "TEXT NOT NULL DEFAULT ''"},
+		{"runs", "branch", "TEXT NOT NULL DEFAULT ''"},
+		{"runs", "commit_sha", "TEXT NOT NULL DEFAULT ''"},
+		{"runs", "origin", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := addColumn(db, c.table, c.column, c.def); err != nil {
 			db.Close()
 			return nil, fmt.Errorf("migrate %s.%s: %w", c.table, c.column, err)
 		}
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_runs_branch ON runs(project_id, branch, started_at)`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
 	}
 	return &Store{db: db, path: path}, nil
 }

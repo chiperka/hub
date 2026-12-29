@@ -39,6 +39,22 @@ type Run struct {
 	RerunOf        string `json:"rerun_of"`
 	StartedAt      int64  `json:"started_at"`
 	CompletedAt    int64  `json:"completed_at"`
+	Origin         Origin `json:"origin"`
+}
+
+// Origin is the commit a run tests and the CI job it came from. Runs of an older
+// CLI know at most the commit and the branch, read from the names of their images.
+type Origin struct {
+	RepositoryURL string `json:"repository_url,omitempty"`
+	Commit        string `json:"commit,omitempty"`
+	CommitTitle   string `json:"commit_title,omitempty"`
+	CommitAuthor  string `json:"commit_author,omitempty"`
+	Branch        string `json:"branch,omitempty"`
+	DefaultBranch string `json:"default_branch,omitempty"`
+	MergeRequest  string `json:"merge_request,omitempty"`
+	PipelineURL   string `json:"pipeline_url,omitempty"`
+	JobURL        string `json:"job_url,omitempty"`
+	Guessed       bool   `json:"guessed,omitempty"` // from image names; Branch is GitLab's slug of the name
 }
 
 // Finished reports whether the run reached a terminal state.
@@ -92,18 +108,22 @@ type NewSuite struct {
 }
 
 const runCols = `r.id,r.project_id,COALESCE(p.slug,''),r.status,r.source,r.version,r.total,r.passed,r.failed,r.errored,r.skipped,
-	r.cancelled_tests,r.pending,r.running,r.snapshots_ready,r.cancelled,r.created_by,r.rerun_of,r.started_at,r.completed_at`
+	r.cancelled_tests,r.pending,r.running,r.snapshots_ready,r.cancelled,r.created_by,r.rerun_of,r.started_at,r.completed_at,r.origin`
 
 const runFrom = ` FROM runs r LEFT JOIN projects p ON p.id=r.project_id`
 
 func scanRun(sc interface{ Scan(...any) error }) (*Run, error) {
 	var r Run
 	var pid sql.NullInt64
+	var origin string
 	err := sc.Scan(&r.ID, &pid, &r.ProjectSlug, &r.Status, &r.Source, &r.Version, &r.Total, &r.Passed, &r.Failed, &r.Errored,
 		&r.Skipped, &r.Cancelled, &r.Pending, &r.Running, &r.SnapshotsReady, &r.IsCancelled, &r.CreatedBy, &r.RerunOf,
-		&r.StartedAt, &r.CompletedAt)
+		&r.StartedAt, &r.CompletedAt, &origin)
 	if err != nil {
 		return nil, notFound(err)
+	}
+	if origin != "" {
+		json.Unmarshal([]byte(origin), &r.Origin)
 	}
 	if pid.Valid {
 		r.ProjectID = &pid.Int64
@@ -111,12 +131,20 @@ func scanRun(sc interface{ Scan(...any) error }) (*Run, error) {
 	return &r, nil
 }
 
+func originJSON(o Origin) string {
+	if o == (Origin{}) {
+		return ""
+	}
+	b, _ := json.Marshal(o)
+	return string(b)
+}
+
 // CreateRun inserts the run, its suites, tests and pending jobs in one transaction.
 func (s *Store) CreateRun(ctx context.Context, run *Run, suites []NewSuite) error {
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO runs(id,project_id,status,source,version,snapshots_ready,created_by,rerun_of,started_at)
-			VALUES(?,?,?,?,?,?,?,?,?)`, run.ID, run.ProjectID, StatusRunning, run.Source, run.Version, run.SnapshotsReady,
-			run.CreatedBy, run.RerunOf, run.StartedAt)
+		_, err := tx.ExecContext(ctx, `INSERT INTO runs(id,project_id,status,source,version,snapshots_ready,created_by,rerun_of,started_at,branch,commit_sha,origin)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, run.ID, run.ProjectID, StatusRunning, run.Source, run.Version, run.SnapshotsReady,
+			run.CreatedBy, run.RerunOf, run.StartedAt, run.Origin.Branch, run.Origin.Commit, originJSON(run.Origin))
 		if err != nil {
 			return err
 		}
@@ -205,6 +233,7 @@ func (s *Store) GetRun(ctx context.Context, id string) (*Run, error) {
 type RunFilter struct {
 	ProjectID int64
 	Status    string
+	Branch    string
 	Query     string
 	Limit     int
 	Offset    int
@@ -217,6 +246,10 @@ func (s *Store) ListRuns(ctx context.Context, f RunFilter) ([]Run, int, error) {
 		where = append(where, "r.project_id=?")
 		args = append(args, f.ProjectID)
 	}
+	if f.Branch != "" {
+		where = append(where, "r.branch=?")
+		args = append(args, f.Branch)
+	}
 	switch f.Status {
 	case "":
 	case "active":
@@ -226,9 +259,9 @@ func (s *Store) ListRuns(ctx context.Context, f RunFilter) ([]Run, int, error) {
 		args = append(args, f.Status)
 	}
 	if f.Query != "" {
-		where = append(where, "(r.id LIKE ? OR p.slug LIKE ? OR EXISTS (SELECT 1 FROM tests t WHERE t.run_id=r.id AND t.name LIKE ?))")
+		where = append(where, "(r.id LIKE ? OR p.slug LIKE ? OR r.branch LIKE ? OR r.commit_sha LIKE ? OR EXISTS (SELECT 1 FROM tests t WHERE t.run_id=r.id AND t.name LIKE ?))")
 		q := "%" + f.Query + "%"
-		args = append(args, q, q, q)
+		args = append(args, q, q, q, f.Query+"%", q)
 	}
 	w := " WHERE " + strings.Join(where, " AND ")
 	var total int

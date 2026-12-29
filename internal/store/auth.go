@@ -34,6 +34,8 @@ type Project struct {
 	Slug      string `json:"slug"`
 	Name      string `json:"name"`
 	CreatedAt int64  `json:"created_at"`
+	Config    string `json:"-"` // JSON owned by the server
+	Secrets   string `json:"-"` // encrypted
 	RunCount  int    `json:"run_count"`
 	LastRunAt int64  `json:"last_run_at"`
 }
@@ -185,13 +187,13 @@ func (s *Store) DeleteToken(ctx context.Context, id int64) error {
 
 // ── projects ────────────────────────────────────────────────────────────────
 
-const projectCols = `p.id,p.slug,p.name,p.created_at,
+const projectCols = `p.id,p.slug,p.name,p.created_at,p.config,p.secrets,
 	(SELECT COUNT(*) FROM runs r WHERE r.project_id=p.id),
 	COALESCE((SELECT MAX(started_at) FROM runs r WHERE r.project_id=p.id),0)`
 
 func scanProject(sc interface{ Scan(...any) error }) (*Project, error) {
 	var p Project
-	if err := sc.Scan(&p.ID, &p.Slug, &p.Name, &p.CreatedAt, &p.RunCount, &p.LastRunAt); err != nil {
+	if err := sc.Scan(&p.ID, &p.Slug, &p.Name, &p.CreatedAt, &p.Config, &p.Secrets, &p.RunCount, &p.LastRunAt); err != nil {
 		return nil, notFound(err)
 	}
 	return &p, nil

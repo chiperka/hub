@@ -227,7 +227,7 @@ func (s *Server) handleJobClaim(w http.ResponseWriter, r *http.Request) {
 				cj.Token = j.Token
 				if cj.Meta != nil {
 					cj.Meta.JobID = j.ID
-					cj.RegistryAuth = s.registry.Get(cj.Meta.RunID)
+					cj.RegistryAuth = s.registryAuth(r.Context(), cj.Meta.RunID, cj.Meta.ProjectID)
 				}
 				out = append(out, &cj)
 			}

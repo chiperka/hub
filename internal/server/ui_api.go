@@ -42,7 +42,7 @@ func (s *Server) handleConnectInfo(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRunList(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	f := store.RunFilter{Status: q.Get("status"), Query: q.Get("q"), Limit: queryInt(r, "limit", 50), Offset: queryInt(r, "offset", 0)}
+	f := store.RunFilter{Status: q.Get("status"), Branch: q.Get("branch"), Query: q.Get("q"), Limit: queryInt(r, "limit", 50), Offset: queryInt(r, "offset", 0)}
 	if slug := q.Get("project"); slug != "" {
 		p, err := s.store.GetProjectBySlug(r.Context(), slug)
 		if err != nil {

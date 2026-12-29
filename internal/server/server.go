@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"chiperka-hub/internal/cloud"
@@ -39,18 +40,25 @@ type Server struct {
 	hub      *Hub
 	notifier *Notifier
 	registry *registryAuths
-	cloud    *cloud.Autoscaler
-	ui       fs.FS
-	log      *slog.Logger
-	metrics  *metrics
-	sampler  *sampler
+
+	vault       *vault
+	repos       *repos
+	outbound    *http.Client // GitLab and registries
+	projectAuth sync.Map     // project id → *compile.RegistryAuth, nil without a login
+
+	cloud   *cloud.Autoscaler
+	ui      fs.FS
+	log     *slog.Logger
+	metrics *metrics
+	sampler *sampler
 }
 
 func New(cfg Config, st *store.Store, ui fs.FS) *Server {
 	if cfg.JobTimeout <= 0 {
 		cfg.JobTimeout = 5 * time.Minute
 	}
-	return &Server{cfg: cfg, store: st, hub: NewHub(), notifier: NewNotifier(), registry: newRegistryAuths(), ui: ui, log: slog.Default(), metrics: newMetrics(), sampler: &sampler{}}
+	outbound := &http.Client{Timeout: 3 * time.Minute}
+	return &Server{vault: newVault(cfg.DataDir), repos: newRepos(cfg.DataDir, outbound), outbound: outbound, cfg: cfg, store: st, hub: NewHub(), notifier: NewNotifier(), registry: newRegistryAuths(), ui: ui, log: slog.Default(), metrics: newMetrics(), sampler: &sampler{}}
 }
 
 func (s *Server) Store() *store.Store { return s.store }
@@ -114,6 +122,14 @@ func (s *Server) Handler() http.Handler {
 	u("GET /api/projects", s.handleProjectList)
 	u("POST /api/projects", s.handleProjectCreate)
 	u("DELETE /api/projects/{id}", s.handleProjectDelete)
+	u("GET /api/projects/{slug}", s.handleProjectGet)
+	u("GET /api/projects/{slug}/settings", s.handleProjectSettingsGet)
+	u("PUT /api/projects/{slug}/settings", s.handleProjectSettingsPut)
+	u("POST /api/projects/{slug}/settings/check", s.handleProjectCheck)
+	u("GET /api/projects/{slug}/variables", s.handleProjectVariables)
+	u("GET /api/projects/{slug}/branches", s.handleProjectBranches)
+	u("GET /api/projects/{slug}/collection", s.handleProjectCollection)
+	u("POST /api/projects/{slug}/runs", s.handleProjectRun)
 
 	u("POST /api/runs", s.handleRunCreate)
 	u("GET /api/runs", s.handleRunList)

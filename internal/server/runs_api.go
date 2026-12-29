@@ -36,6 +36,7 @@ type runInput struct {
 	Normalize      bool // rewrite suite-relative snapshot paths (fresh CLI submissions only)
 	SnapshotsReady bool
 	RegistryAuth   []compile.RegistryAuth
+	Origin         store.Origin
 }
 
 func newRunID() string {
@@ -54,11 +55,20 @@ func newTestUUID() string {
 func (s *Server) createRun(ctx context.Context, in runInput) (*store.Run, error) {
 	run := &store.Run{
 		ID: newRunID(), ProjectID: in.ProjectID, Source: in.Source, Version: in.Version, CreatedBy: in.CreatedBy,
-		RerunOf: in.RerunOf, StartedAt: store.Now(), SnapshotsReady: in.SnapshotsReady,
+		RerunOf: in.RerunOf, StartedAt: store.Now(), SnapshotsReady: in.SnapshotsReady, Origin: in.Origin,
 	}
 	var projectID int64
 	if in.ProjectID != nil {
 		projectID = *in.ProjectID
+	}
+	if run.Origin.Commit == "" {
+		for _, su := range in.Suites {
+			for _, t := range su.Tests {
+				if run.Origin.Commit == "" {
+					run.Origin = guessOrigin(t.Services)
+				}
+			}
+		}
 	}
 	hasSnapshots := false
 	suites := make([]store.NewSuite, 0, len(in.Suites))
@@ -127,6 +137,7 @@ func (s *Server) handleRunCreate(w http.ResponseWriter, r *http.Request) {
 		} `json:"config"`
 		ProjectID    *int64                 `json:"project_id"`
 		RegistryAuth []compile.RegistryAuth `json:"registry_auth"`
+		Origin       store.Origin           `json:"origin"` // since CLI 1.10
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
@@ -146,7 +157,7 @@ func (s *Server) handleRunCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	in := runInput{ProjectID: req.ProjectID, Source: "cli", CreatedBy: principal(r).Name, Suites: req.Suites, Normalize: true, RegistryAuth: req.RegistryAuth}
+	in := runInput{ProjectID: req.ProjectID, Source: "cli", CreatedBy: principal(r).Name, Suites: req.Suites, Normalize: true, RegistryAuth: req.RegistryAuth, Origin: cleanOrigin(req.Origin)}
 	if req.Config != nil {
 		in.Version = req.Config.Version
 	}
@@ -330,7 +341,7 @@ func (s *Server) rerun(w http.ResponseWriter, r *http.Request, runID string, fai
 	}
 	// Definitions are already normalized; snapshots are copied from the original run below.
 	run, err := s.createRun(ctx, runInput{
-		ProjectID: old.ProjectID, Version: old.Version, Source: "rerun", CreatedBy: principal(r).Name, RerunOf: old.ID,
+		ProjectID: old.ProjectID, Version: old.Version, Source: "rerun", CreatedBy: principal(r).Name, RerunOf: old.ID, Origin: old.Origin,
 		Suites: suites, SnapshotsReady: false,
 	})
 	if err != nil {
@@ -526,15 +537,6 @@ func (s *Server) handleProjectResolve(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, p)
 }
 
-func (s *Server) handleProjectList(w http.ResponseWriter, r *http.Request) {
-	ps, err := s.store.ListProjects(r.Context())
-	if err != nil {
-		storeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, ps)
-}
-
 func (s *Server) handleProjectCreate(w http.ResponseWriter, r *http.Request) {
 	var req struct{ Slug, Name string }
 	if err := decodeJSON(r, &req); err != nil || strings.TrimSpace(req.Slug) == "" {
@@ -547,12 +549,4 @@ func (s *Server) handleProjectCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, p)
-}
-
-func (s *Server) handleProjectDelete(w http.ResponseWriter, r *http.Request) {
-	if err := s.store.DeleteProject(r.Context(), pathInt(r, "id")); err != nil {
-		storeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
