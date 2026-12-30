@@ -81,6 +81,34 @@ func (s *Server) handleRunGet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"run": run, "suites": suites, "tests": tests, "snapshots": snaps})
 }
 
+// GET /api/runs/{id}/baseline — how the failed tests ended on the default branch
+// before this run, and how long such a run usually takes.
+func (s *Server) handleRunBaseline(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	run, err := s.store.GetRun(ctx, r.PathValue("id"))
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	branch := ""
+	if run.ProjectSlug != "" {
+		if p, err := s.store.GetProjectBySlug(ctx, run.ProjectSlug); err == nil {
+			branch = s.defaultBranch(ctx, p)
+		}
+	}
+	tests, err := s.store.Baseline(ctx, run, branch)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	usual, err := s.store.UsualDuration(ctx, run)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"branch": branch, "tests": tests, "usual_ms": usual})
+}
+
 func (s *Server) handleRunDelete(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	runID := r.PathValue("id")

@@ -9,7 +9,7 @@ onMounted(async () => { info.value = await api.get('/api/connect') })
 </script>
 
 <template>
-  <PageHeader title="Hub settings" />
+  <PageHeader title="Settings" />
   <div class="grid gap-4 xl:grid-cols-2">
     <div v-if="info" class="card p-5">
       <div class="mb-3 flex items-center gap-2"><Info class="h-4 w-4 text-ink-400" /><h2 class="card-title">About this server</h2></div>

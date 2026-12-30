@@ -57,7 +57,7 @@ const menu = computed(() => {
           { to: '/admin/queue', label: 'Queue', icon: ListOrdered },
           { to: '/admin/service', label: 'Service', icon: Activity },
           ...(session.authDisabled ? [] : [{ to: '/admin/users', label: 'Users', icon: Users }]),
-          { to: '/admin/settings', label: 'Hub settings', icon: Settings },
+          { to: '/admin/settings', label: 'Settings', icon: Settings },
         ],
       }
     case 'user':

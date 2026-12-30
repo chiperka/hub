@@ -145,6 +145,7 @@ func (s *Server) Handler() http.Handler {
 	run("POST /api/runs/{id}/stop", s.handleRunStop)
 	run("POST /api/runs/{id}/rerun", s.handleRunRerun)
 	run("GET /api/runs/{id}/performance", s.handleRunPerformance)
+	run("GET /api/runs/{id}/baseline", s.handleRunBaseline)
 	run("GET /api/runs/{id}/report.xml", s.handleReportJUnit)
 	run("GET /api/runs/{id}/report.html", s.handleReportHTML)
 	run("GET /api/runs/{id}/report.zip", s.handleReportZip)

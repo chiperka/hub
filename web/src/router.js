@@ -36,7 +36,7 @@ const routes = [
   page('/admin/queue', () => import('./pages/Queue.vue'), 'admin', 'Queue'),
   page('/admin/service', () => import('./pages/Service.vue'), 'admin', 'Service'),
   page('/admin/users', () => import('./pages/Users.vue'), 'admin', 'Users'),
-  page('/admin/settings', () => import('./pages/Settings.vue'), 'admin', 'Hub settings'),
+  page('/admin/settings', () => import('./pages/Settings.vue'), 'admin', 'Settings'),
 
   page('/user', () => import('./pages/Profile.vue'), 'user', 'Profile'),
   page('/user/password', () => import('./pages/Password.vue'), 'user', 'Password'),

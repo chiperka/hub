@@ -119,7 +119,7 @@ func TestOrganizationsAreSeparate(t *testing.T) {
 		"POST /api/projects/geobase/runs", "GET /api/projects/geobase/branches", "GET /api/projects/geobase/variables", "POST /api/projects/geobase/settings/check",
 		"DELETE /api/projects/" + strconv.FormatInt(*run.ProjectID, 10),
 		"GET /api/runs/" + runID, "DELETE /api/runs/" + runID, "POST /api/runs/" + runID + "/stop", "POST /api/runs/" + runID + "/rerun",
-		"POST /api/runs/" + runID + "/snapshots", "GET /api/runs/" + runID + "/snapshots/a", "GET /api/runs/" + runID + "/performance",
+		"POST /api/runs/" + runID + "/snapshots", "GET /api/runs/" + runID + "/snapshots/a", "GET /api/runs/" + runID + "/performance", "GET /api/runs/" + runID + "/baseline",
 		"GET /api/runs/" + runID + "/report.xml", "GET /api/runs/" + runID + "/report.html", "GET /api/runs/" + runID + "/report.zip", "GET /api/runs/" + runID + "/artifacts.zip",
 		"GET /api/events/runs?id=" + runID, "GET /api/events/ui?run=" + runID, "GET /api/cloud/runs/" + runID,
 		"GET /api/tests/" + test, "GET /api/tests/" + test + "/logs", "GET /api/tests/" + test + "/artifacts/a", "GET /api/tests/" + test + "/http/execute/body",
