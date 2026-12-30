@@ -135,7 +135,7 @@ const dayNames = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']
 
 <template>
   <PageHeader title="Cloud settings" subtitle="Changes apply within 5 seconds, without a restart. Every change is logged and can be reverted.">
-    <template #eyebrow><router-link to="/cloud" class="mb-1 inline-flex items-center gap-1 text-xs text-ink-400 hover:text-ink-200"><ArrowLeft class="h-3 w-3" />Cloud</router-link></template>
+    <template #eyebrow><router-link to="/admin/cloud" class="mb-1 inline-flex items-center gap-1 text-xs text-ink-400 hover:text-ink-200"><ArrowLeft class="h-3 w-3" />Cloud</router-link></template>
     <button class="btn" :disabled="!dirty" @click="reset"><RotateCcw class="h-4 w-4" />Discard</button>
     <button class="btn btn-primary" :disabled="!dirty || saving" @click="save"><Save class="h-4 w-4" />Save</button>
   </PageHeader>
@@ -372,7 +372,7 @@ const dayNames = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']
           <div class="sm:col-span-2">
             <label class="label">Server image ID</label>
             <input v-model="form.server_image" class="input font-mono text-xs" placeholder="default: the newest prepared image (stock Ubuntu when there is none)" />
-            <p class="mt-1 text-xs text-ink-500">Set, it wins over the image the hub builds (<router-link to="/cloud/image" class="link">Cloud → Server image</router-link>).</p>
+            <p class="mt-1 text-xs text-ink-500">Set, it wins over the image the hub builds (<router-link to="/admin/cloud/image" class="link">Cloud → Server image</router-link>).</p>
           </div>
         </div>
       </section>

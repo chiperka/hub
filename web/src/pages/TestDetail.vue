@@ -20,7 +20,7 @@ import TestDefinition from '../components/test/TestDefinition.vue'
 import { baseName } from '../lib/files'
 import { causeOf, describeStep, phaseOf } from '../lib/testview'
 import { gitlabLinks } from '../lib/gitlab'
-import { selectProject } from '../lib/project'
+import { showRun } from '../lib/project'
 import { toastError } from '../components/toast'
 
 const props = defineProps({ id: String })
@@ -35,7 +35,7 @@ async function load() {
   const id = props.id
   try {
     const view = await api.get(`/api/tests/${id}`)
-    if (id === props.id) { v.value = view; selectProject(view.run?.project) }
+    if (id === props.id) { v.value = view; showRun(view.run) }
   } catch (e) {
     if (e.status === 404) router.replace('/runs')
   }
@@ -162,7 +162,7 @@ async function rerun() {
         <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-400">
           <StatusBadge :status="t.status" />
           <span v-if="t.duration_ms">took <span class="font-mono text-ink-200">{{ duration(t.duration_ms) }}</span></span>
-          <span v-if="t.worker_id">on <router-link to="/workers" class="link font-mono">{{ t.worker_id }}</router-link></span>
+          <span v-if="t.worker_id">on <router-link to="/admin/workers" class="link font-mono">{{ t.worker_id }}</router-link></span>
           <span v-if="t.started_at" :title="dateTime(t.started_at)">started {{ ago(t.started_at) }}</span>
           <button v-if="v.attempts.length > 1" type="button" class="text-amber-300 hover:underline" @click="show('environment')">{{ v.attempts.length }} attempts</button>
           <RunOrigin v-if="v.run?.origin.commit" :origin="v.run.origin" />

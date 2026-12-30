@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { AlertTriangle, CheckCircle2, CircleHelp, Container, ExternalLink, FolderGit2, Trash2, Variable, Wand2 } from 'lucide-vue-next'
 import { api } from '../api'
-import { loadProjects, project } from '../lib/project'
+import { loadOrgs, loadProjects } from '../lib/project'
 import Modal from '../components/Modal.vue'
 import PageHeader from '../components/PageHeader.vue'
 import Spinner from '../components/Spinner.vue'
@@ -66,10 +66,10 @@ async function remove() {
   try {
     const p = (await loadProjects()).find((x) => x.slug === props.slug)
     await api.del(`/api/projects/${p.id}`)
-    project.slug = ''
     await loadProjects()
     toast('Project deleted')
-    router.push('/projects')
+    loadOrgs()
+    router.push(`/orgs/${p.organization}`)
   } catch (e) { toastError(e) }
 }
 const icons = { ok: [CheckCircle2, 'text-emerald-300'], error: [AlertTriangle, 'text-red-300'], unknown: [CircleHelp, 'text-amber-300'] }

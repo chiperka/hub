@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ExternalLink, FolderGit2, GitBranch, Library, PlayCircle, Settings } from 'lucide-vue-next'
+import { ChevronRight, ExternalLink, FolderGit2, GitBranch, Library, PlayCircle, Settings } from 'lucide-vue-next'
 import { api } from '../api'
 import { refreshOn } from '../live'
 import { ago, duration, runDuration } from '../format'
@@ -30,6 +30,9 @@ const base = computed(() => `/projects/${props.slug}`)
   <Spinner v-if="!p" />
   <template v-else>
     <PageHeader :title="p.name">
+      <template #eyebrow>
+        <div class="mb-1 flex items-center gap-1 text-xs text-ink-400"><router-link :to="`/orgs/${p.organization}`" class="hover:text-ink-200">{{ p.organization }}</router-link><ChevronRight class="h-3 w-3" />{{ p.slug }}</div>
+      </template>
       <template #meta>
         <a v-if="p.repository_url" :href="p.repository_url" target="_blank" rel="noopener noreferrer" class="mt-1 inline-flex items-center gap-1 text-sm text-ink-300 hover:text-white hover:underline">{{ p.repository_url.replace(/^https?:\/\//, '') }}<ExternalLink class="h-3.5 w-3.5" /></a>
       </template>

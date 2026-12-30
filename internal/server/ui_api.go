@@ -18,13 +18,14 @@ import (
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	stats, err := s.store.GetStats(ctx)
+	orgs := principal(r).orgs
+	stats, err := s.store.GetStats(ctx, orgs)
 	if err != nil {
 		storeError(w, err)
 		return
 	}
-	daily, _ := s.store.DailyStats(ctx, 14)
-	runs, _, _ := s.store.ListRuns(ctx, store.RunFilter{Limit: 8})
+	daily, _ := s.store.DailyStats(ctx, 14, orgs)
+	runs, _, _ := s.store.ListRuns(ctx, store.RunFilter{Orgs: orgs, Limit: 8})
 	workers, _ := s.store.ListWorkers(ctx)
 	writeJSON(w, http.StatusOK, map[string]any{"stats": stats, "daily": daily, "recent_runs": runs, "workers": workers})
 }
@@ -42,7 +43,15 @@ func (s *Server) handleConnectInfo(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRunList(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	f := store.RunFilter{Status: q.Get("status"), Branch: q.Get("branch"), Query: q.Get("q"), Limit: queryInt(r, "limit", 50), Offset: queryInt(r, "offset", 0)}
+	f := store.RunFilter{Orgs: principal(r).orgs, Status: q.Get("status"), Branch: q.Get("branch"), Query: q.Get("q"), Limit: queryInt(r, "limit", 50), Offset: queryInt(r, "offset", 0)}
+	if slug := q.Get("org"); slug != "" {
+		o, err := s.targetOrg(r, slug)
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		f.Orgs = []int64{o.ID}
+	}
 	if slug := q.Get("project"); slug != "" {
 		p, err := s.store.GetProjectBySlug(r.Context(), slug)
 		if err != nil {
@@ -320,7 +329,7 @@ func (s *Server) handleWorkerDelete(w http.ResponseWriter, r *http.Request) {
 // ── queue ───────────────────────────────────────────────────────────────────
 
 func (s *Server) handleJobList(w http.ResponseWriter, r *http.Request) {
-	f := store.JobFilter{WorkerID: r.URL.Query().Get("worker"), Limit: queryInt(r, "limit", 200)}
+	f := store.JobFilter{Orgs: principal(r).orgs, WorkerID: r.URL.Query().Get("worker"), Limit: queryInt(r, "limit", 200)}
 	if st := r.URL.Query().Get("status"); st != "" {
 		f.Statuses = strings.Split(st, ",")
 	}
@@ -344,7 +353,7 @@ func (s *Server) handleJobGet(w http.ResponseWriter, r *http.Request) {
 // ── tokens & users ──────────────────────────────────────────────────────────
 
 func (s *Server) handleTokenList(w http.ResponseWriter, r *http.Request) {
-	ts, err := s.store.ListTokens(r.Context(), store.TokenAPI)
+	ts, err := s.store.ListAPITokens(r.Context(), principal(r).orgs)
 	if err != nil {
 		storeError(w, err)
 		return
@@ -354,22 +363,28 @@ func (s *Server) handleTokenList(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleTokenCreate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name string `json:"name"`
+		Name         string `json:"name"`
+		Organization string `json:"organization"`
 	}
 	decodeJSON(r, &req)
 	if strings.TrimSpace(req.Name) == "" {
 		req.Name = "cli"
 	}
-	id, secret, err := s.store.CreateToken(r.Context(), strings.TrimSpace(req.Name), store.TokenAPI)
+	o, err := s.targetOrg(r, strings.TrimSpace(req.Organization))
 	if err != nil {
 		storeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "name": req.Name, "token": secret})
+	id, secret, err := s.store.CreateAPIToken(r.Context(), strings.TrimSpace(req.Name), o.ID)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "name": req.Name, "token": secret, "organization": o.Slug})
 }
 
 func (s *Server) handleTokenDelete(w http.ResponseWriter, r *http.Request) {
-	if err := s.store.DeleteToken(r.Context(), pathInt(r, "id")); err != nil {
+	if err := s.store.DeleteAPIToken(r.Context(), pathInt(r, "id"), principal(r).orgs); err != nil {
 		storeError(w, err)
 		return
 	}
@@ -386,12 +401,12 @@ func (s *Server) handleUserList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUserCreate(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Email, Password string }
+	var req struct{ Email, Name, Password string }
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.createUser(r.Context(), req.Email, req.Password); err != nil {
+	if _, err := s.createUser(r.Context(), req.Email, req.Name, req.Password); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -410,6 +425,13 @@ func (s *Server) handleUserDelete(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "you cannot delete yourself")
 			return
 		}
+	}
+	if org, err := s.store.SoleMemberOf(r.Context(), id); err != nil {
+		storeError(w, err)
+		return
+	} else if org != "" {
+		writeError(w, http.StatusConflict, "this is the only member of "+org+"; add someone else there first")
+		return
 	}
 	if err := s.store.DeleteUser(r.Context(), id); err != nil {
 		storeError(w, err)

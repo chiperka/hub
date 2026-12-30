@@ -112,6 +112,9 @@ func (s *Server) registryAuth(ctx context.Context, runID string, projectID int64
 
 func (s *Server) projectFrom(w http.ResponseWriter, r *http.Request) *store.Project {
 	p, err := s.store.GetProjectBySlug(r.Context(), r.PathValue("slug"))
+	if err == nil && !principal(r).can(p.OrgID) {
+		err = store.ErrNotFound
+	}
 	if err != nil {
 		storeError(w, err)
 		return nil
@@ -193,7 +196,7 @@ func (s *Server) summarize(ctx context.Context, p store.Project) projectSummary 
 }
 
 func (s *Server) handleProjectList(w http.ResponseWriter, r *http.Request) {
-	ps, err := s.store.ListProjects(r.Context())
+	ps, err := s.store.ListProjects(r.Context(), principal(r).orgs)
 	if err != nil {
 		storeError(w, err)
 		return
@@ -538,6 +541,14 @@ func (s *Server) handleProjectVariables(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleProjectDelete(w http.ResponseWriter, r *http.Request) {
 	id := pathInt(r, "id")
+	p, err := s.store.GetProject(r.Context(), id)
+	if err == nil && !principal(r).can(p.OrgID) {
+		err = store.ErrNotFound
+	}
+	if err != nil {
+		storeError(w, err)
+		return
+	}
 	if err := s.store.DeleteProject(r.Context(), id); err != nil {
 		storeError(w, err)
 		return

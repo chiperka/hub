@@ -15,7 +15,7 @@ import Spinner from '../components/Spinner.vue'
 import Modal from '../components/Modal.vue'
 import RunPerformance from '../components/RunPerformance.vue'
 import { gitlabLinks } from '../lib/gitlab'
-import { selectProject } from '../lib/project'
+import { showRun } from '../lib/project'
 import { toast, toastError } from '../components/toast'
 import { useQuery } from '../lib/query'
 
@@ -42,7 +42,7 @@ refreshOn(['run_completed'], loadCloudUse, 1000)
 async function load() {
   try {
     data.value = await api.get(`/api/runs/${props.id}`)
-    selectProject(data.value.run.project)
+    showRun(data.value.run)
   } catch (e) {
     if (e.status === 404) router.replace('/runs')
   }
@@ -140,6 +140,7 @@ async function del() {
     <PageHeader>
       <template #eyebrow>
         <div class="mb-1 flex items-center gap-1 text-xs text-ink-400">
+          <template v-if="run.organization"><router-link :to="`/orgs/${run.organization}`" class="hover:text-ink-200">{{ run.organization }}</router-link><ChevronRight class="h-3 w-3" /></template>
           <template v-if="run.project"><router-link :to="`/projects/${run.project}`" class="hover:text-ink-200">{{ run.project }}</router-link><ChevronRight class="h-3 w-3" /></template>
           <router-link :to="run.project ? `/projects/${run.project}/runs` : '/runs'" class="hover:text-ink-200">Runs</router-link>
         </div>
@@ -155,7 +156,7 @@ async function del() {
           <span v-if="run.version">cli {{ run.version }}</span>
           <span v-if="run.rerun_of">re-run of <router-link class="link font-mono" :to="`/runs/${run.rerun_of}`">{{ run.rerun_of }}</router-link></span>
           <span v-if="!run.snapshots_ready" class="text-amber-300">waiting for snapshot upload…</span>
-          <router-link v-if="cloudUse" to="/cloud" class="hover:text-ink-200" :title="cloudUse.servers.map((s) => `${s.id} (${s.type}): ${s.jobs} tests`).join('\n')">
+          <router-link v-if="cloudUse" to="/admin/cloud" class="hover:text-ink-200" :title="cloudUse.servers.map((s) => `${s.id} (${s.type}): ${s.jobs} tests`).join('\n')">
             on <span class="text-ink-200">{{ cloudUse.servers.length }}</span> cloud server{{ cloudUse.servers.length > 1 ? 's' : '' }} · {{ cloudUse.jobs }} tests · <template v-if="cloudUse.price_unknown === cloudUse.servers.length">price unknown</template><template v-else>~<span class="font-mono text-ink-200">{{ money(cloudUse.cost, cloudUse.currency) }}</span><template v-if="cloudUse.price_unknown"> + {{ cloudUse.price_unknown }} of unknown price</template></template>
           </router-link>
         </div>

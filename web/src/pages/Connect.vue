@@ -9,6 +9,7 @@ import CopyButton from '../components/CopyButton.vue'
 import Modal from '../components/Modal.vue'
 import { toast, toastError } from '../components/toast'
 
+const props = defineProps({ org: String })
 const info = ref(null)
 const tokens = ref([])
 const projects = ref([])
@@ -17,12 +18,14 @@ const newToken = ref(null)
 const creating = ref(false)
 const tokenName = ref('')
 
+const ofOrg = (list) => list.filter((x) => x.organization === props.org)
+
 async function load() {
   const [i, t, p] = await Promise.all([api.get('/api/connect'), api.get('/api/tokens'), api.get('/api/projects')])
   info.value = i
-  tokens.value = t
-  projects.value = p
-  if (p.length) project.value = p[0].slug
+  tokens.value = ofOrg(t)
+  projects.value = ofOrg(p)
+  if (projects.value.length) project.value = projects.value[0].slug
 }
 onMounted(load)
 
@@ -34,14 +37,14 @@ const envs = computed(() => `export CHIPERKA_CLOUD_URL=${info.value?.server_url}
 
 async function createToken() {
   try {
-    newToken.value = await api.post('/api/tokens', { name: tokenName.value || 'cli' })
+    newToken.value = await api.post('/api/tokens', { name: tokenName.value || 'cli', organization: props.org })
     creating.value = false
     tokenName.value = ''
-    tokens.value = await api.get('/api/tokens')
+    tokens.value = ofOrg(await api.get('/api/tokens'))
   } catch (e) { toastError(e) }
 }
 async function revoke(t) {
-  try { await api.del(`/api/tokens/${t.id}`); tokens.value = await api.get('/api/tokens'); toast('Token revoked') } catch (e) { toastError(e) }
+  try { await api.del(`/api/tokens/${t.id}`); tokens.value = ofOrg(await api.get('/api/tokens')); toast('Token revoked') } catch (e) { toastError(e) }
 }
 </script>
 
@@ -73,7 +76,7 @@ async function revoke(t) {
         <div class="mb-3 flex items-center gap-2"><Terminal class="h-4 w-4 text-indigo-300" /><h2 class="card-title">3 · Run tests</h2></div>
         <CodeBlock :code="envs" />
         <p class="mt-2 text-xs text-ink-400">
-          Results stream back to the terminal and appear live under <router-link to="/runs" class="link">Runs</router-link>.
+          Results stream back to the terminal and appear live under <router-link :to="`/orgs/${org}/runs`" class="link">Runs</router-link>.
           <span class="font-mono">--junit</span>, <span class="font-mono">--html</span> and <span class="font-mono">--artifacts</span> download reports from this server.
         </p>
       </div>
@@ -94,6 +97,7 @@ async function revoke(t) {
           <h2 class="card-title">API tokens</h2>
           <button class="btn btn-primary btn-sm" @click="creating = true"><Plus class="h-3.5 w-3.5" />New token</button>
         </div>
+        <p class="border-b border-ink-700/70 px-4 py-3 text-xs text-ink-400">A token reaches the projects and runs of this organization. It cannot manage members, accounts or tokens.</p>
         <div v-if="newToken" class="space-y-2 border-b border-ink-700/70 bg-emerald-500/5 p-4">
           <div class="text-xs text-emerald-200">New token <b>{{ newToken.name }}</b> — copy it now, it won't be shown again.</div>
           <div class="flex gap-2"><input class="input font-mono text-xs" :value="newToken.token" readonly @focus="$event.target.select()" /><CopyButton :text="newToken.token" label="Copy" /></div>

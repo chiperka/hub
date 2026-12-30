@@ -48,7 +48,7 @@ func (s *Server) cloudRoutes(u func(string, http.HandlerFunc)) {
 	u("POST /api/cloud/servers/{id}/extend", s.handleCloudExtend)
 	u("POST /api/cloud/test/{provider}", s.handleCloudTest)
 	u("POST /api/cloud/detect-ip", s.handleCloudDetectIP)
-	u("GET /api/cloud/runs/{id}", s.handleCloudRunUsage)
+	u("GET /api/cloud/runs/{id}", s.owned(s.orgOfRun, s.handleCloudRunUsage))
 	s.cloudImageRoutes(u)
 }
 

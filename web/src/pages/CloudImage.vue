@@ -88,7 +88,7 @@ async function show(b) { opened.value = opened.value?.id === b.id ? null : await
 <template>
   <PageHeader title="Cloud" subtitle="Servers rented from the cloud for big runs, returned when the queue is empty.">
     <button v-if="data" class="btn" :disabled="busy || data.building" @click="build"><Hammer class="h-4 w-4" />Build now</button>
-    <router-link to="/cloud/settings" class="btn btn-primary"><Settings class="h-4 w-4" />Settings</router-link>
+    <router-link to="/admin/cloud/settings" class="btn btn-primary"><Settings class="h-4 w-4" />Settings</router-link>
   </PageHeader>
   <CloudTabs />
 

@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -27,6 +28,7 @@ type suiteInput struct {
 }
 
 type runInput struct {
+	OrgID          int64
 	ProjectID      *int64
 	Version        string
 	Source         string
@@ -54,7 +56,7 @@ func newTestUUID() string {
 // createRun persists a run with compiled jobs and wakes the workers.
 func (s *Server) createRun(ctx context.Context, in runInput) (*store.Run, error) {
 	run := &store.Run{
-		ID: newRunID(), ProjectID: in.ProjectID, Source: in.Source, Version: in.Version, CreatedBy: in.CreatedBy,
+		ID: newRunID(), OrgID: in.OrgID, ProjectID: in.ProjectID, Source: in.Source, Version: in.Version, CreatedBy: in.CreatedBy,
 		RerunOf: in.RerunOf, StartedAt: store.Now(), SnapshotsReady: in.SnapshotsReady, Origin: in.Origin,
 	}
 	var projectID int64
@@ -151,13 +153,23 @@ func (s *Server) handleRunCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "no tests found in suites")
 		return
 	}
+	var orgID int64
 	if req.ProjectID != nil {
-		if _, err := s.store.GetProject(r.Context(), *req.ProjectID); err != nil {
+		p, err := s.store.GetProject(r.Context(), *req.ProjectID)
+		if err != nil || !principal(r).can(p.OrgID) {
 			writeError(w, http.StatusBadRequest, "unknown project_id")
 			return
 		}
+		orgID = p.OrgID
+	} else {
+		o, err := s.targetOrg(r, "")
+		if err != nil {
+			writeError(w, http.StatusForbidden, "you are not a member of any organization")
+			return
+		}
+		orgID = o.ID
 	}
-	in := runInput{ProjectID: req.ProjectID, Source: "cli", CreatedBy: principal(r).Name, Suites: req.Suites, Normalize: true, RegistryAuth: req.RegistryAuth, Origin: cleanOrigin(req.Origin)}
+	in := runInput{OrgID: orgID, ProjectID: req.ProjectID, Source: "cli", CreatedBy: principal(r).Name, Suites: req.Suites, Normalize: true, RegistryAuth: req.RegistryAuth, Origin: cleanOrigin(req.Origin)}
 	if req.Config != nil {
 		in.Version = req.Config.Version
 	}
@@ -341,7 +353,7 @@ func (s *Server) rerun(w http.ResponseWriter, r *http.Request, runID string, fai
 	}
 	// Definitions are already normalized; snapshots are copied from the original run below.
 	run, err := s.createRun(ctx, runInput{
-		ProjectID: old.ProjectID, Version: old.Version, Source: "rerun", CreatedBy: principal(r).Name, RerunOf: old.ID, Origin: old.Origin,
+		OrgID: old.OrgID, ProjectID: old.ProjectID, Version: old.Version, Source: "rerun", CreatedBy: principal(r).Name, RerunOf: old.ID, Origin: old.Origin,
 		Suites: suites, SnapshotsReady: false,
 	})
 	if err != nil {
@@ -416,8 +428,7 @@ func (s *Server) handleRunEvents(w http.ResponseWriter, r *http.Request) {
 		s.streamTopics(w, r, nil, topicGlobal)
 		return
 	}
-	if _, err := s.store.GetRun(r.Context(), runID); err != nil {
-		storeError(w, err)
+	if !s.canStream(w, r, runID) {
 		return
 	}
 	s.streamTopics(w, r, func(w io.Writer) bool {
@@ -439,12 +450,26 @@ func (s *Server) handleRunEvents(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUIEvents(w http.ResponseWriter, r *http.Request) {
 	topics := []string{topicGlobal}
 	if id := r.URL.Query().Get("run"); id != "" {
+		if !s.canStream(w, r, id) {
+			return
+		}
 		topics = append(topics, runTopic(id))
 	}
 	s.streamTopics(w, r, func(w io.Writer) bool {
 		sseSend(w, "hello", map[string]any{"at": store.Now()})
 		return true
 	}, topics...)
+}
+
+func (s *Server) canStream(w http.ResponseWriter, r *http.Request, runID string) bool {
+	org, err := s.store.RunOrg(r.Context(), runID)
+	if err == nil && !principal(r).can(org) {
+		err = store.ErrNotFound
+	}
+	if err != nil {
+		storeError(w, err)
+	}
+	return err == nil
 }
 
 func (s *Server) streamTopics(w http.ResponseWriter, r *http.Request, initial func(io.Writer) bool, topics ...string) {
@@ -523,30 +548,67 @@ func (s *Server) runSnapshot(ctx context.Context, runID string) (map[string]any,
 // ── projects (CLI resolve + UI) ─────────────────────────────────────────────
 
 // GET /api/projects/resolve?slug= — unknown projects are created on first use.
+// The slug may name the organization too: "geomat/geobase".
 func (s *Server) handleProjectResolve(w http.ResponseWriter, r *http.Request) {
-	slug := strings.TrimSpace(r.URL.Query().Get("slug"))
+	org, slug := "", strings.TrimSpace(r.URL.Query().Get("slug"))
+	if i := strings.Index(slug, "/"); i >= 0 {
+		org, slug = slug[:i], slug[i+1:]
+	}
 	if slug == "" {
 		writeError(w, http.StatusBadRequest, "slug is required")
 		return
 	}
-	p, err := s.store.EnsureProject(r.Context(), slug, "")
-	if err != nil {
+	p, err := s.store.GetProjectBySlug(r.Context(), slug)
+	switch {
+	case err == nil && !principal(r).can(p.OrgID):
+		writeError(w, http.StatusForbidden, "the project "+slug+" belongs to an organization you have no access to")
+	case err == nil && org != "" && p.Org != org:
+		writeError(w, http.StatusNotFound, "the project "+slug+" is not in the organization "+org)
+	case err == nil:
+		writeJSON(w, http.StatusOK, p)
+	case errors.Is(err, store.ErrNotFound):
+		s.createProject(w, r, org, slug, "", http.StatusOK)
+	default:
 		storeError(w, err)
-		return
 	}
-	writeJSON(w, http.StatusOK, p)
 }
 
+// POST /api/projects {"slug","name","organization"}
 func (s *Server) handleProjectCreate(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Slug, Name string }
+	var req struct{ Slug, Name, Organization string }
 	if err := decodeJSON(r, &req); err != nil || strings.TrimSpace(req.Slug) == "" {
 		writeError(w, http.StatusBadRequest, "slug is required")
 		return
 	}
-	p, err := s.store.EnsureProject(r.Context(), strings.TrimSpace(req.Slug), strings.TrimSpace(req.Name))
+	slug := strings.TrimSpace(req.Slug)
+	if _, err := s.store.GetProjectBySlug(r.Context(), slug); err == nil {
+		writeError(w, http.StatusConflict, "the slug "+slug+" is already taken; slugs are unique in the whole hub")
+		return
+	}
+	s.createProject(w, r, strings.TrimSpace(req.Organization), slug, strings.TrimSpace(req.Name), http.StatusCreated)
+}
+
+func (s *Server) createProject(w http.ResponseWriter, r *http.Request, org, slug, name string, status int) {
+	if strings.ContainsAny(slug, "/?#%") {
+		writeError(w, http.StatusBadRequest, "the slug cannot contain / ? # or %")
+		return
+	}
+	o, err := s.targetOrg(r, org)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusForbidden, "you are not a member of the organization the project should be in")
+			return
+		}
+		storeError(w, err)
+		return
+	}
+	p, err := s.store.EnsureProject(r.Context(), o.ID, slug, name)
+	if err == nil && p.OrgID != o.ID { // someone else created it meanwhile
+		err = store.ErrNotFound
+	}
 	if err != nil {
 		storeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, p)
+	writeJSON(w, status, p)
 }

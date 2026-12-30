@@ -32,6 +32,9 @@ func newHarness(t *testing.T) *harness {
 	}
 	t.Cleanup(func() { st.Close() })
 	s := New(Config{DataDir: dir, AuthDisabled: true, Version: "test", WorkerImage: "img"}, st, nil)
+	if err := s.EnsureOrganization(context.Background(), "Default"); err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 	return &harness{t: t, srv: srv, s: s}

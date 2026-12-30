@@ -188,7 +188,7 @@ func Open(path string) (*Store, error) {
 	// A separate read-only pool beside it was tried in 1.4.7 and stalled every
 	// write in production with 4 cloud servers, so reads stay here too.
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema + cloudSchema + performanceSchema); err != nil {
+	if _, err := db.Exec(schema + cloudSchema + performanceSchema + orgSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
@@ -202,6 +202,10 @@ func Open(path string) (*Store, error) {
 		{"runs", "branch", "TEXT NOT NULL DEFAULT ''"},
 		{"runs", "commit_sha", "TEXT NOT NULL DEFAULT ''"},
 		{"runs", "origin", "TEXT NOT NULL DEFAULT ''"},
+		{"users", "name", "TEXT NOT NULL DEFAULT ''"},
+		{"projects", "org_id", "INTEGER NOT NULL DEFAULT 0"},
+		{"runs", "org_id", "INTEGER NOT NULL DEFAULT 0"},
+		{"tokens", "org_id", "INTEGER NOT NULL DEFAULT 0"}, // API tokens only; workers serve all organizations
 	} {
 		if err := addColumn(db, c.table, c.column, c.def); err != nil {
 			db.Close()

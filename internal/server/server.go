@@ -108,7 +108,12 @@ func (s *Server) Handler() http.Handler {
 
 	// CLI protocol + UI (session or API token)
 	u := func(pattern string, h http.HandlerFunc) { mux.HandleFunc(pattern, s.userAuth(h)) }
+	// What belongs to a run or a test is only for members of its organization.
+	run := func(pattern string, h http.HandlerFunc) { u(pattern, s.owned(s.orgOfRun, h)) }
+	test := func(pattern string, h http.HandlerFunc) { u(pattern, s.owned(s.orgOfTest, h)) }
+	s.orgRoutes(u)
 	u("GET /api/me", s.handleMe)
+	u("PUT /api/me", s.handleProfileUpdate)
 	u("GET /api/debug/metrics", s.handleDebugMetrics)
 	u("GET /api/service", s.handleService)
 	u("GET /debug/pprof/", pprof.Index)
@@ -133,26 +138,26 @@ func (s *Server) Handler() http.Handler {
 
 	u("POST /api/runs", s.handleRunCreate)
 	u("GET /api/runs", s.handleRunList)
-	u("GET /api/runs/{id}", s.handleRunGet)
-	u("DELETE /api/runs/{id}", s.handleRunDelete)
-	u("POST /api/runs/{id}/snapshots", s.handleSnapshotsUpload)
-	u("GET /api/runs/{id}/snapshots/{path...}", s.handleSnapshotGet)
-	u("POST /api/runs/{id}/stop", s.handleRunStop)
-	u("POST /api/runs/{id}/rerun", s.handleRunRerun)
-	u("GET /api/runs/{id}/performance", s.handleRunPerformance)
-	u("GET /api/runs/{id}/report.xml", s.handleReportJUnit)
-	u("GET /api/runs/{id}/report.html", s.handleReportHTML)
-	u("GET /api/runs/{id}/report.zip", s.handleReportZip)
-	u("GET /api/runs/{id}/artifacts.zip", s.handleArtifactsZip)
+	run("GET /api/runs/{id}", s.handleRunGet)
+	run("DELETE /api/runs/{id}", s.handleRunDelete)
+	run("POST /api/runs/{id}/snapshots", s.handleSnapshotsUpload)
+	run("GET /api/runs/{id}/snapshots/{path...}", s.handleSnapshotGet)
+	run("POST /api/runs/{id}/stop", s.handleRunStop)
+	run("POST /api/runs/{id}/rerun", s.handleRunRerun)
+	run("GET /api/runs/{id}/performance", s.handleRunPerformance)
+	run("GET /api/runs/{id}/report.xml", s.handleReportJUnit)
+	run("GET /api/runs/{id}/report.html", s.handleReportHTML)
+	run("GET /api/runs/{id}/report.zip", s.handleReportZip)
+	run("GET /api/runs/{id}/artifacts.zip", s.handleArtifactsZip)
 
 	u("GET /api/events/runs", s.handleRunEvents)
 	u("GET /api/events/ui", s.handleUIEvents)
 
-	u("GET /api/tests/{id}", s.handleTestGet)
-	u("GET /api/tests/{id}/logs", s.handleTestLogs)
-	u("GET /api/tests/{id}/artifacts/{name...}", s.handleTestArtifact)
-	u("GET /api/tests/{id}/http/{step}/body", s.handleTestHTTPBody)
-	u("POST /api/tests/{id}/rerun", s.handleTestRerun)
+	test("GET /api/tests/{id}", s.handleTestGet)
+	test("GET /api/tests/{id}/logs", s.handleTestLogs)
+	test("GET /api/tests/{id}/artifacts/{name...}", s.handleTestArtifact)
+	test("GET /api/tests/{id}/http/{step}/body", s.handleTestHTTPBody)
+	test("POST /api/tests/{id}/rerun", s.handleTestRerun)
 
 	u("GET /api/workers", s.handleWorkerList)
 	u("POST /api/workers", s.handleWorkerProvision)
@@ -164,23 +169,23 @@ func (s *Server) Handler() http.Handler {
 	u("DELETE /api/workers/{id}", s.handleWorkerDelete)
 
 	u("GET /api/jobs", s.handleJobList)
-	u("GET /api/jobs/{id}", s.handleJobGet)
+	u("GET /api/jobs/{id}", s.owned(s.orgOfJob, s.handleJobGet))
 
-	u("GET /api/tokens", s.handleTokenList)
-	u("POST /api/tokens", s.handleTokenCreate)
-	u("DELETE /api/tokens/{id}", s.handleTokenDelete)
+	u("GET /api/tokens", s.personal(s.handleTokenList))
+	u("POST /api/tokens", s.personal(s.handleTokenCreate))
+	u("DELETE /api/tokens/{id}", s.personal(s.handleTokenDelete))
 
-	u("GET /api/users", s.handleUserList)
-	u("POST /api/users", s.handleUserCreate)
-	u("DELETE /api/users/{id}", s.handleUserDelete)
+	u("GET /api/users", s.personal(s.handleUserList))
+	u("POST /api/users", s.personal(s.handleUserCreate))
+	u("DELETE /api/users/{id}", s.personal(s.handleUserDelete))
 
 	// Results API (CLI MCP drill-down, shapes match chiperka internal/result)
 	s.cloudRoutes(u)
 
 	u("GET /api/results/runs", s.handleResultsRuns)
-	u("GET /api/results/runs/{id}", s.handleResultsRun)
-	u("GET /api/results/tests/{uuid}", s.handleResultsTest)
-	u("GET /api/results/tests/{uuid}/artifacts/{name...}", s.handleResultsArtifact)
+	run("GET /api/results/runs/{id}", s.handleResultsRun)
+	test("GET /api/results/tests/{uuid}", s.handleResultsTest)
+	test("GET /api/results/tests/{uuid}/artifacts/{name...}", s.handleResultsArtifact)
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")

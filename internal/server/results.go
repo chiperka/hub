@@ -141,7 +141,7 @@ func (s *Server) runSummary(ctx context.Context, run *store.Run, withTests bool)
 }
 
 func (s *Server) handleResultsRuns(w http.ResponseWriter, r *http.Request) {
-	runs, _, err := s.store.ListRuns(r.Context(), store.RunFilter{Limit: queryInt(r, "limit", 20), Query: r.URL.Query().Get("project")})
+	runs, _, err := s.store.ListRuns(r.Context(), store.RunFilter{Orgs: principal(r).orgs, Limit: queryInt(r, "limit", 20), Query: r.URL.Query().Get("project")})
 	if err != nil {
 		storeError(w, err)
 		return

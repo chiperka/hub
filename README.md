@@ -22,15 +22,24 @@ docker run -d --name chiperka-hub -p 8080:8080 -v chiperka-hub:/data finie/chipe
 Open http://localhost:8080. On first start you can create an admin account, or set `CHIPERKA_ADMIN_EMAIL` / `CHIPERKA_ADMIN_PASSWORD`.
 For a private single-user setup on your own machine, you can switch login off with `CHIPERKA_AUTH=disabled`.
 
+## Organizations, members and accounts
+
+Projects belong to an **organization**. Its members see and manage all its projects, runs, API tokens and members; everyone else sees none of them. There is one level of rights, and **Admin** (workers, cloud, queue, accounts) is open to every account.
+
+- The first start creates the organization `CHIPERKA_ORGANIZATION` and moves projects, runs and accounts from older versions into it. Later, rename it in its settings.
+- **Members → Add member** adds an existing account by email. For a new person it creates the account with a password you pass on yourself: the hub sends no emails. People set their name and password in their profile, at the bottom of the menu.
+- An API token belongs to an organization and reaches only its projects. It cannot manage accounts, organizations or tokens.
+- Project slugs are unique in the whole hub.
+
 ## Connect the CLI
 
-Create an API token under **Connect CLI** in the UI, then:
+Create an API token under **organization → Connect CLI** in the UI, then:
 
 ```yaml
 # .chiperka/chiperka.yaml
 cloud:
   url: https://chiperka.example.com
-  project: my-project        # created automatically on first run
+  project: my-project        # created automatically on first run, in the token's organization; also my-org/my-project
 ```
 
 ```bash
@@ -54,7 +63,7 @@ The hub only reads from GitLab. Tokens are encrypted with `secret.key` in the da
 
 ## Add workers
 
-In **Workers → Add worker**, the hub creates a worker token and a ready-to-run command. Run it on any host with Docker:
+In **Admin → Workers → Add worker**, the hub creates a worker token and a ready-to-run command. Run it on any host with Docker:
 
 ```bash
 docker run -d --name chiperka-worker --restart unless-stopped \
@@ -106,6 +115,7 @@ Notes:
 | `CHIPERKA_PUBLIC_URL` | derived from the request | External URL used in CLI/worker instructions |
 | `CHIPERKA_AUTH` | `enabled` | `disabled` = no login and no API token needed (workers without a token may join unless a join token is set) |
 | `CHIPERKA_ADMIN_EMAIL`, `CHIPERKA_ADMIN_PASSWORD` | – | Bootstrap admin when no user exists |
+| `CHIPERKA_ORGANIZATION` | `Default` | Name of the organization created when the hub has none |
 | `CHIPERKA_WORKER_JOIN_TOKEN` | – | Lets workers register themselves with this token (see [Join without the UI](#join-without-the-ui)) |
 | `CHIPERKA_WORKER_IMAGE` | `finie/chiperka-worker:latest` | Worker image shown in "Add worker" commands |
 | `CHIPERKA_JOB_TIMEOUT` | `300s` | Per-test timeout |
@@ -126,7 +136,7 @@ CHIPERKA_CLOUD_AWS_SECRET_ACCESS_KEY=…
 CHIPERKA_CLOUD_AWS_REGION=eu-central-1
 ```
 
-Everything else is set in the UI under **Cloud → Settings**, at runtime: the provider, rules (“at least 300 tests waiting → 4 servers”), the server cap, the monthly budget, idle and lifetime limits, server types with fallbacks, an optional warm pool and the IP address SSH may come from. Changes apply within 5 seconds. Each one is logged and can be reverted. The **Cloud** page shows every server live: its state, how long each start-up step took, its tests, why it exists, why it is going away and what it costs.
+Everything else is set in the UI under **Admin → Cloud → Settings**, at runtime: the provider, rules (“at least 300 tests waiting → 4 servers”), the server cap, the monthly budget, idle and lifetime limits, server types with fallbacks, an optional warm pool and the IP address SSH may come from. Changes apply within 5 seconds. Each one is logged and can be reverted. The **Cloud** page shows every server live: its state, how long each start-up step took, its tests, why it exists, why it is going away and what it costs.
 
 **How servers connect.** The hub can stay behind a VPN with no inbound ports:
 

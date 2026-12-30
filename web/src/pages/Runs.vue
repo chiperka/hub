@@ -12,7 +12,7 @@ import RunProgress from '../components/RunProgress.vue'
 import EmptyState from '../components/EmptyState.vue'
 import Spinner from '../components/Spinner.vue'
 
-const props = defineProps({ slug: String }) // without it, the runs of all projects
+const props = defineProps({ slug: String, org: String }) // of a project, of an organization, or all
 const route = useRoute()
 const router = useRouter()
 const PAGE = 50
@@ -33,6 +33,7 @@ const statuses = [
 async function load() {
   const p = new URLSearchParams({ limit: PAGE, offset: f.page * PAGE })
   if (props.slug) p.set('project', props.slug)
+  if (props.org) p.set('org', props.org)
   if (f.branch) p.set('branch', f.branch)
   if (f.status) p.set('status', f.status)
   if (f.q) p.set('q', f.q)
@@ -62,7 +63,7 @@ refreshOn('runs', load, 600)
 </script>
 
 <template>
-  <PageHeader title="Runs" :subtitle="slug ? undefined : 'Runs of all projects.'" />
+  <PageHeader title="Runs" :subtitle="slug ? undefined : org ? 'Runs of all projects of the organization.' : 'Runs of all your organizations.'" />
 
   <div class="mb-4 flex flex-wrap items-center gap-3">
     <div class="flex rounded-lg border border-ink-700 bg-ink-900 p-0.5">
@@ -109,7 +110,7 @@ refreshOn('runs', load, 600)
                 {{ r.source }}<template v-if="r.created_by"> · {{ r.created_by }}</template><template v-if="r.version"> · cli {{ r.version }}</template>
               </div>
             </td>
-            <td v-if="!slug" class="hidden lg:table-cell"><span class="rounded-md bg-ink-800 px-2 py-0.5 text-xs text-ink-200">{{ r.project || '—' }}</span></td>
+            <td v-if="!slug" class="hidden lg:table-cell"><span class="rounded-md bg-ink-800 px-2 py-0.5 text-xs text-ink-200"><template v-if="!org && r.organization">{{ r.organization }}/</template>{{ r.project || '—' }}</span></td>
             <td>
               <RunProgress :run="r" />
               <div class="mt-1 flex gap-3 text-[11px] text-ink-400">

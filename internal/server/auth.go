@@ -27,6 +27,9 @@ type Principal struct {
 	Kind  string `json:"kind"` // "user", "token", "anonymous"
 	Name  string `json:"name"`
 	Email string `json:"email,omitempty"`
+
+	user *store.User // set for Kind "user"
+	orgs []int64     // organizations the caller reaches; nil: all, as login is off
 }
 
 func principal(r *http.Request) Principal {
@@ -54,7 +57,7 @@ func (s *Server) resolvePrincipal(r *http.Request) (Principal, bool) {
 	if tok := bearer(r); tok != "" {
 		t, err := s.store.LookupToken(r.Context(), tok)
 		if err == nil && t.Kind == store.TokenAPI {
-			return Principal{Kind: "token", Name: t.Name}, true
+			return Principal{Kind: "token", Name: t.Name, orgs: []int64{t.OrgID}}, true
 		}
 		if !s.cfg.AuthDisabled {
 			return Principal{}, false
@@ -62,7 +65,14 @@ func (s *Server) resolvePrincipal(r *http.Request) (Principal, bool) {
 	}
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		if u, err := s.store.GetSessionUser(r.Context(), c.Value); err == nil {
-			return Principal{Kind: "user", Name: u.Email, Email: u.Email}, true
+			orgs, err := s.store.UserOrgs(r.Context(), u.ID)
+			if err != nil {
+				return Principal{}, false
+			}
+			if s.cfg.AuthDisabled {
+				orgs = nil
+			}
+			return Principal{Kind: "user", Name: u.Label(), Email: u.Email, user: u, orgs: orgs}, true
 		}
 	}
 	if s.cfg.AuthDisabled {
@@ -156,12 +166,12 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "already set up")
 		return
 	}
-	var req struct{ Email, Password string }
+	var req struct{ Email, Name, Password string }
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.createUser(r.Context(), req.Email, req.Password); err != nil {
+	if err := s.createFirstUser(r.Context(), req.Email, req.Name, req.Password); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -204,23 +214,36 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-func (s *Server) createUser(ctx context.Context, email, password string) error {
+func (s *Server) createUser(ctx context.Context, email, name, password string) (int64, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if !strings.Contains(email, "@") {
-		return errString("a valid email is required")
+		return 0, errString("a valid email is required")
+	}
+	name, err := cleanName(name)
+	if err != nil {
+		return 0, err
 	}
 	if len(password) < 8 {
-		return errString("password must have at least 8 characters")
+		return 0, errString("password must have at least 8 characters")
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
+		return 0, err
+	}
+	id, err := s.store.CreateUser(ctx, email, name, string(hash))
+	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
+		return 0, errString("user already exists")
+	}
+	return id, err
+}
+
+// createFirstUser also makes the user a member of what the hub already has.
+func (s *Server) createFirstUser(ctx context.Context, email, name, password string) error {
+	id, err := s.createUser(ctx, email, name, password)
+	if err != nil {
 		return err
 	}
-	_, err = s.store.CreateUser(ctx, email, string(hash))
-	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
-		return errString("user already exists")
-	}
-	return err
+	return s.store.JoinAllOrganizations(ctx, id)
 }
 
 // EnsureAdmin creates the bootstrap admin from env when no users exist yet.
@@ -228,7 +251,7 @@ func (s *Server) EnsureAdmin(ctx context.Context, email, password string) error 
 	if email == "" || password == "" || s.store.CountUsers(ctx) > 0 {
 		return nil
 	}
-	return s.createUser(ctx, email, password)
+	return s.createFirstUser(ctx, email, "", password)
 }
 
 type errString string
@@ -238,6 +261,7 @@ func (e errString) Error() string { return string(e) }
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"principal":     principal(r),
+		"user":          principal(r).user,
 		"auth_disabled": s.cfg.AuthDisabled,
 		"version":       s.cfg.Version,
 	})

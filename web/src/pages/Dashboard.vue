@@ -116,7 +116,7 @@ const maxDay = computed(() => Math.max(1, ...days.value.map((d) => d.total)))
         <div class="card">
           <div class="card-header">
             <h2 class="card-title">Workers</h2>
-            <router-link to="/workers" class="text-xs link">Manage</router-link>
+            <router-link to="/admin/workers" class="text-xs link">Manage</router-link>
           </div>
           <EmptyState v-if="!data.workers.length" :icon="Server" title="No workers" text="Add a worker to start executing tests." />
           <ul v-else class="divide-y divide-ink-800">

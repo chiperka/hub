@@ -2,8 +2,8 @@
 import { useRoute } from 'vue-router'
 const route = useRoute()
 const tabs = [
-  { to: '/cloud', label: 'Servers' },
-  { to: '/cloud/image', label: 'Server image' },
+  { to: '/admin/cloud', label: 'Servers' },
+  { to: '/admin/cloud/image', label: 'Server image' },
 ]
 </script>
 

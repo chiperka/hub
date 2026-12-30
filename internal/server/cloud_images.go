@@ -95,7 +95,7 @@ func (s *Server) handleCloudImageDelete(w http.ResponseWriter, r *http.Request) 
 // testImages finds the images the projects' tests run in, for the server image.
 func (s *Server) testImages(ctx context.Context) cloud.ImageContents {
 	var out cloud.ImageContents
-	projects, err := s.store.ListProjects(ctx)
+	projects, err := s.store.ListProjects(ctx, nil)
 	if err != nil {
 		out.Notes = append(out.Notes, "the projects: "+err.Error())
 		return out

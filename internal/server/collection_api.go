@@ -305,7 +305,7 @@ func (s *Server) handleProjectRun(w http.ResponseWriter, r *http.Request) {
 	origin := store.Origin{RepositoryURL: configOf(p).Repository.URL, Commit: src.commit.ID, CommitTitle: src.commit.Title,
 		CommitAuthor: src.commit.AuthorName, Branch: src.branch, DefaultBranch: s.defaultBranch(ctx, p)}
 	origin.MergeRequest, _ = src.gl.MergeRequest(ctx, src.branch)
-	run, err := s.createRun(ctx, runInput{ProjectID: &p.ID, Source: "ui", CreatedBy: principal(r).Name, Suites: suites, Origin: origin})
+	run, err := s.createRun(ctx, runInput{OrgID: p.OrgID, ProjectID: &p.ID, Source: "ui", CreatedBy: principal(r).Name, Suites: suites, Origin: origin})
 	if err != nil {
 		storeError(w, err)
 		return

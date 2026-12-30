@@ -167,7 +167,7 @@ const costMax = computed(() => Math.max(0.01, ...(costs.value?.daily || []).map(
       </button>
       <button class="btn" :disabled="state.status === 'not_configured'" @click="launching = { count: 1 }"><Plus class="h-4 w-4" />Start server</button>
     </template>
-    <router-link to="/cloud/settings" class="btn btn-primary"><Settings class="h-4 w-4" />Settings</router-link>
+    <router-link to="/admin/cloud/settings" class="btn btn-primary"><Settings class="h-4 w-4" />Settings</router-link>
   </PageHeader>
   <CloudTabs />
 
@@ -253,9 +253,9 @@ const costMax = computed(() => Math.max(0.01, ...(costs.value?.daily || []).map(
                 <span class="text-xs text-ink-400">{{ providerLabel[s.provider] }} · {{ s.type || '…' }}<template v-if="s.location"> · {{ s.location }}</template></span>
                 <span v-if="s.provider === 'aws' && s.type" class="rounded px-1.5 py-0.5 text-[10px] font-medium uppercase" :class="s.spot ? 'bg-emerald-500/15 text-emerald-300' : 'bg-ink-700 text-ink-300'">{{ s.spot ? 'spot' : 'on-demand' }}</span>
                 <span v-if="s.manual" class="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-medium uppercase text-indigo-300">manual</span>
-                <router-link v-if="s.purpose" to="/cloud/image" class="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium uppercase text-sky-300">server image</router-link>
+                <router-link v-if="s.purpose" to="/admin/cloud/image" class="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium uppercase text-sky-300">server image</router-link>
               </div>
-              <div class="font-mono text-xs text-ink-500">{{ s.public_ip || 'no IP yet' }}<template v-if="s.worker_id"> · <router-link to="/workers" class="link">{{ s.worker_id }}</router-link></template></div>
+              <div class="font-mono text-xs text-ink-500">{{ s.public_ip || 'no IP yet' }}<template v-if="s.worker_id"> · <router-link to="/admin/workers" class="link">{{ s.worker_id }}</router-link></template></div>
             </div>
             <div class="flex items-center gap-1.5 text-xs font-medium" :class="serverStatus[s.status]?.text" :title="serverStatus[s.status]?.hint">
               <Loader2 v-if="s.status === 'starting' || s.status === 'requested' || s.status === 'draining'" class="h-3.5 w-3.5 animate-spin" />

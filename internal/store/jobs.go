@@ -79,14 +79,15 @@ func (s *Store) ListTestJobs(ctx context.Context, testID int64) ([]Job, error) {
 }
 
 type JobFilter struct {
+	Orgs     []int64 // nil: all
 	Statuses []string
 	WorkerID string
 	Limit    int
 }
 
 func (s *Store) ListJobs(ctx context.Context, f JobFilter) ([]Job, error) {
-	where := []string{"1=1"}
-	var args []any
+	cond, args := orgCond("r.org_id", f.Orgs)
+	where := []string{cond}
 	if len(f.Statuses) > 0 {
 		where = append(where, "j.status IN (?"+strings.Repeat(",?", len(f.Statuses)-1)+")")
 		for _, st := range f.Statuses {

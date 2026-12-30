@@ -103,6 +103,10 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if err := srv.EnsureOrganization(ctx, env("CHIPERKA_ORGANIZATION", "Default")); err != nil {
+		log.Error("cannot create the first organization", "err", err)
+		os.Exit(1)
+	}
 	if err := srv.EnsureAdmin(ctx, os.Getenv("CHIPERKA_ADMIN_EMAIL"), os.Getenv("CHIPERKA_ADMIN_PASSWORD")); err != nil {
 		log.Error("cannot create admin user", "err", err)
 		os.Exit(1)

@@ -20,6 +20,8 @@ const (
 
 type Run struct {
 	ID             string `json:"id"`
+	OrgID          int64  `json:"-"` // stays when the project is deleted
+	Org            string `json:"organization"`
 	ProjectID      *int64 `json:"project_id"`
 	ProjectSlug    string `json:"project"`
 	Status         string `json:"status"`
@@ -107,16 +109,16 @@ type NewSuite struct {
 	Tests    []NewTest
 }
 
-const runCols = `r.id,r.project_id,COALESCE(p.slug,''),r.status,r.source,r.version,r.total,r.passed,r.failed,r.errored,r.skipped,
+const runCols = `r.id,r.org_id,COALESCE(o.slug,''),r.project_id,COALESCE(p.slug,''),r.status,r.source,r.version,r.total,r.passed,r.failed,r.errored,r.skipped,
 	r.cancelled_tests,r.pending,r.running,r.snapshots_ready,r.cancelled,r.created_by,r.rerun_of,r.started_at,r.completed_at,r.origin`
 
-const runFrom = ` FROM runs r LEFT JOIN projects p ON p.id=r.project_id`
+const runFrom = ` FROM runs r LEFT JOIN projects p ON p.id=r.project_id LEFT JOIN organizations o ON o.id=r.org_id`
 
 func scanRun(sc interface{ Scan(...any) error }) (*Run, error) {
 	var r Run
 	var pid sql.NullInt64
 	var origin string
-	err := sc.Scan(&r.ID, &pid, &r.ProjectSlug, &r.Status, &r.Source, &r.Version, &r.Total, &r.Passed, &r.Failed, &r.Errored,
+	err := sc.Scan(&r.ID, &r.OrgID, &r.Org, &pid, &r.ProjectSlug, &r.Status, &r.Source, &r.Version, &r.Total, &r.Passed, &r.Failed, &r.Errored,
 		&r.Skipped, &r.Cancelled, &r.Pending, &r.Running, &r.SnapshotsReady, &r.IsCancelled, &r.CreatedBy, &r.RerunOf,
 		&r.StartedAt, &r.CompletedAt, &origin)
 	if err != nil {
@@ -142,8 +144,8 @@ func originJSON(o Origin) string {
 // CreateRun inserts the run, its suites, tests and pending jobs in one transaction.
 func (s *Store) CreateRun(ctx context.Context, run *Run, suites []NewSuite) error {
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO runs(id,project_id,status,source,version,snapshots_ready,created_by,rerun_of,started_at,branch,commit_sha,origin)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, run.ID, run.ProjectID, StatusRunning, run.Source, run.Version, run.SnapshotsReady,
+		_, err := tx.ExecContext(ctx, `INSERT INTO runs(id,org_id,project_id,status,source,version,snapshots_ready,created_by,rerun_of,started_at,branch,commit_sha,origin)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, run.ID, run.OrgID, run.ProjectID, StatusRunning, run.Source, run.Version, run.SnapshotsReady,
 			run.CreatedBy, run.RerunOf, run.StartedAt, run.Origin.Branch, run.Origin.Commit, originJSON(run.Origin))
 		if err != nil {
 			return err
@@ -231,6 +233,7 @@ func (s *Store) GetRun(ctx context.Context, id string) (*Run, error) {
 }
 
 type RunFilter struct {
+	Orgs      []int64 // nil: all
 	ProjectID int64
 	Status    string
 	Branch    string
@@ -240,8 +243,8 @@ type RunFilter struct {
 }
 
 func (s *Store) ListRuns(ctx context.Context, f RunFilter) ([]Run, int, error) {
-	where := []string{"1=1"}
-	var args []any
+	cond, args := orgCond("r.org_id", f.Orgs)
+	where := []string{cond}
 	if f.ProjectID > 0 {
 		where = append(where, "r.project_id=?")
 		args = append(args, f.ProjectID)
@@ -497,19 +500,26 @@ type Stats struct {
 	FailedTests24h int     `json:"failed_tests_24h"`
 }
 
-func (s *Store) GetStats(ctx context.Context) (*Stats, error) {
+// GetStats counts the runs and jobs of the given organizations (nil: of all).
+// Workers and their capacity are shared, so those numbers cover the whole hub.
+func (s *Store) GetStats(ctx context.Context, orgs []int64) (*Stats, error) {
 	var st Stats
 	since := Now() - 24*3600*1000
 	var passed, finished int
+	cond, oa := orgCond("r.org_id", orgs)
+	args := append([]any{since}, oa...)
+	for range 3 {
+		args = append(args, oa...)
+	}
 	err := s.db.QueryRowContext(ctx, `SELECT
-		(SELECT COUNT(*) FROM runs WHERE started_at>?),
-		(SELECT COUNT(*) FROM runs WHERE completed_at=0),
-		(SELECT COUNT(*) FROM jobs WHERE status='pending'),
-		(SELECT COUNT(*) FROM jobs WHERE status IN ('claimed','running')),
+		(SELECT COUNT(*) FROM runs r WHERE r.started_at>? AND `+cond+`),
+		(SELECT COUNT(*) FROM runs r WHERE r.completed_at=0 AND `+cond+`),
+		(SELECT COUNT(*) FROM jobs j JOIN runs r ON r.id=j.run_id WHERE j.status='pending' AND `+cond+`),
+		(SELECT COUNT(*) FROM jobs j JOIN runs r ON r.id=j.run_id WHERE j.status IN ('claimed','running') AND `+cond+`),
 		(SELECT COUNT(*) FROM workers WHERE status='online'),
 		(SELECT COUNT(*) FROM workers),
 		(SELECT COALESCE(SUM(capacity),0) FROM workers WHERE status='online' AND paused=0),
-		(SELECT COALESCE(SUM(weight),0) FROM jobs WHERE status IN ('claimed','running'))`, since).
+		(SELECT COALESCE(SUM(weight),0) FROM jobs WHERE status IN ('claimed','running'))`, args...).
 		Scan(&st.Runs24h, &st.ActiveRuns, &st.QueuePending, &st.QueueRunning, &st.WorkersOnline, &st.WorkersTotal,
 			&st.CapacityTotal, &st.CapacityUsed)
 	if err != nil {
@@ -518,7 +528,7 @@ func (s *Store) GetStats(ctx context.Context) (*Stats, error) {
 	s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(t.status='passed'),0), COALESCE(SUM(t.status IN ('failed','error')),0),
 		COALESCE(CAST(AVG(CASE WHEN t.duration_ms>0 THEN t.duration_ms END) AS INTEGER),0)
 		FROM tests t JOIN runs r ON r.id=t.run_id
-		WHERE r.started_at>? AND t.status IN ('passed','failed','error')`, since).
+		WHERE r.started_at>? AND t.status IN ('passed','failed','error') AND `+cond, append([]any{since}, oa...)...).
 		Scan(&finished, &passed, &st.FailedTests24h, &st.AvgTestMs24h)
 	st.Tests24h = finished
 	if finished > 0 {
@@ -534,11 +544,12 @@ type DailyStat struct {
 	Failed int    `json:"failed"`
 }
 
-func (s *Store) DailyStats(ctx context.Context, days int) ([]DailyStat, error) {
+func (s *Store) DailyStats(ctx context.Context, days int, orgs []int64) ([]DailyStat, error) {
 	since := Now() - int64(days)*24*3600*1000
+	cond, oa := orgCond("r.org_id", orgs)
 	rows, err := s.db.QueryContext(ctx, `SELECT date(r.started_at/1000,'unixepoch','localtime') d,
 		SUM(t.status='passed'), SUM(t.status IN ('failed','error'))
-		FROM tests t JOIN runs r ON r.id=t.run_id WHERE r.started_at>? GROUP BY d ORDER BY d`, since)
+		FROM tests t JOIN runs r ON r.id=t.run_id WHERE r.started_at>? AND `+cond+` GROUP BY d ORDER BY d`, append([]any{since}, oa...)...)
 	if err != nil {
 		return nil, err
 	}

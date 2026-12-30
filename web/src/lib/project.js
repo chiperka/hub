@@ -1,22 +1,47 @@
-import { reactive } from 'vue'
+import { computed, reactive } from 'vue'
 import { api } from '../api'
 
-const KEY = 'chiperka.project'
+const LAST_ORG = 'chiperka.organization'
 
-/** The project the menu belongs to: the opened one, or the last one opened. */
-export const project = reactive({ slug: localStorage.getItem(KEY) || '', list: null })
+export const project = reactive({ list: null })
+export const orgs = reactive({ list: null })
 
-export function selectProject(slug) {
-  if (!slug || slug === project.slug) return
-  project.slug = slug
-  localStorage.setItem(KEY, slug)
+/**
+ * What the left menu belongs to: `home`, `org`, `project`, `admin` or `user`.
+ * Runs and tests have addresses without their project, so their pages say it
+ * with showRun() once they know; until then the menu stays as it was.
+ */
+export const nav = reactive({ kind: 'home', org: '', project: '' })
+
+export const currentProject = computed(() => project.list?.find((p) => p.slug === nav.project))
+export const currentOrg = computed(() => orgs.list?.find((o) => o.slug === (nav.org || currentProject.value?.organization)))
+
+function show(kind, { org = '', project: slug = '' } = {}) {
+  Object.assign(nav, { kind, org, project: slug })
+  if (org) localStorage.setItem(LAST_ORG, org)
+}
+
+export function enterRoute(to) {
+  if (to.meta.context) show(to.meta.context, { org: to.params.org, project: to.params.slug })
+}
+
+export function showRun(run) {
+  if (run?.project) show('project', { org: run.organization, project: run.project })
+  else if (run?.organization) show('org', { org: run.organization })
 }
 
 export async function loadProjects() {
   project.list = await api.get('/api/projects')
-  if (!project.list.some((p) => p.slug === project.slug)) {
-    const latest = [...project.list].sort((a, b) => b.last_run_at - a.last_run_at)[0]
-    project.slug = latest?.slug || ''
-  }
   return project.list
+}
+
+export async function loadOrgs() {
+  orgs.list = await api.get('/api/orgs')
+  return orgs.list
+}
+
+/** The organization opened last, else the first one. */
+export async function lastOrg() {
+  const list = orgs.list || (await loadOrgs())
+  return list.find((o) => o.slug === localStorage.getItem(LAST_ORG)) || list[0]
 }
