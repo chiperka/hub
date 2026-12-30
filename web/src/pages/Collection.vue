@@ -1,10 +1,10 @@
 <script setup>
 import { computed, onMounted, ref, shallowRef, triggerRef, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import { AlertTriangle, ChevronRight, ExternalLink, FileWarning, Folder, FolderGit2, FolderOpen, Play, Search } from 'lucide-vue-next'
+import { useRoute, useRouter } from 'vue-router'
+import { AlertTriangle, ChevronRight, FileWarning, Folder, FolderGit2, FolderOpen, Play, Search } from 'lucide-vue-next'
 import { api } from '../api'
 import { refreshOn } from '../live'
-import { ago, duration } from '../format'
+import { ago } from '../format'
 import { useQuery } from '../lib/query'
 import { gitlabLinks } from '../lib/gitlab'
 import { buildTree, visibleRows } from '../lib/tree'
@@ -13,13 +13,17 @@ import EmptyState from '../components/EmptyState.vue'
 import PageHeader from '../components/PageHeader.vue'
 import RunOrigin from '../components/RunOrigin.vue'
 import Spinner from '../components/Spinner.vue'
-import StatusIcon from '../components/StatusIcon.vue'
+import CollectionTest from '../components/collection/CollectionTest.vue'
+import EndpointList from '../components/collection/EndpointList.vue'
+import ServiceList from '../components/collection/ServiceList.vue'
 import { toastError } from '../components/toast'
 
 const props = defineProps({ slug: String })
+const route = useRoute()
 const router = useRouter()
 const branch = useQuery('branch', '', { push: true })
 const commit = useQuery('commit', '', { push: true })
+const view = useQuery('view', 'tests')
 const status = useQuery('status')
 const q = useQuery('q')
 const data = shallowRef(null)
@@ -48,7 +52,7 @@ async function load(keep = false) {
 onMounted(load)
 watch(() => [branch.value, commit.value], () => load())
 refreshOn(['run_completed', 'runs'], () => data.value && load(true), 3000)
-function setBranch(name) { router.push({ query: { branch: name, status: status.value || undefined, q: q.value || undefined } }) }
+function setBranch(name) { router.push({ query: { branch: name, view: route.query.view, status: status.value || undefined, q: q.value || undefined } }) }
 
 const origin = computed(() => data.value && {
   repository_url: data.value.repository_url, branch: data.value.branch, commit: data.value.commit.id,
@@ -60,23 +64,53 @@ const missing = computed(() => (data.value?.images || []).filter((i) => i.status
 const unchecked = computed(() => (data.value?.images || []).filter((i) => i.text))
 
 const bad = (t) => ['failed', 'error'].includes(t.last?.status)
+const views = computed(() => [
+  { v: 'endpoints', label: 'Endpoints', n: data.value.endpoints.length },
+  { v: 'services', label: 'Services', n: data.value.services.length },
+  { v: 'tests', label: 'Tests', n: data.value.tests.length },
+])
+function setView(v) { router.push({ query: { ...route.query, view: v === 'tests' ? undefined : v, status: undefined } }) }
+
+// Each endpoint with its tests; tests that name none, or one that does not exist, come apart.
+const endpoints = computed(() => {
+  const by = new Map((data.value?.endpoints || []).map((e) => [e.name, { ...e, tests: [] }]))
+  const loose = []
+  for (const t of data.value?.tests || []) (by.get(t.endpoint)?.tests || loose).push(t)
+  return { list: [...by.values()], loose }
+})
+const words = computed(() => q.value.toLowerCase().split(/\s+/).filter(Boolean))
+const matches = (...parts) => { const text = parts.flat().filter(Boolean).join(' ').toLowerCase(); return words.value.every((w) => text.includes(w)) }
+const shownEndpoints = computed(() => endpoints.value.list.filter((e) => {
+  if (status.value === 'failed' && !e.tests.some(bad)) return false
+  if (status.value === 'untested' && e.tests.length) return false
+  return matches(e.method, e.url, e.command, e.name, e.description, e.tags)
+}))
+const looseTests = computed(() => (status.value ? [] : endpoints.value.loose.filter((t) => matches(t.file, t.name, t.tags))))
+const shownServices = computed(() => data.value.services.filter((s) => matches(s.name, s.image, s.description, s.tags)))
+const placeholder = computed(() => ({ endpoints: 'Filter by address, command or name…', services: 'Filter by name or image…' }[view.value] || 'Filter by name, folder or tag…'))
+
 const filters = computed(() => {
   const all = data.value?.tests || []
+  if (view.value === 'services') return []
+  if (view.value === 'endpoints') {
+    const list = endpoints.value.list
+    return [
+      { v: '', label: 'All', n: list.length },
+      { v: 'failed', label: 'Failed last time', n: list.filter((e) => e.tests.some(bad)).length, cls: 'text-red-300' },
+      { v: 'untested', label: 'Without a test', n: list.filter((e) => !e.tests.length).length, cls: 'text-amber-300' },
+    ]
+  }
   return [
     { v: '', label: 'All', n: all.length },
     { v: 'failed', label: 'Failed last time', n: all.filter(bad).length, cls: 'text-red-300' },
     { v: 'new', label: 'Not run yet', n: all.filter((t) => !t.last).length },
   ]
 })
-const shown = computed(() => {
-  const words = q.value.toLowerCase().split(/\s+/).filter(Boolean)
-  return (data.value?.tests || []).filter((t) => {
-    if (status.value === 'failed' && !bad(t)) return false
-    if (status.value === 'new' && t.last) return false
-    const text = `${t.file} ${t.name} ${(t.tags || []).join(' ')}`.toLowerCase()
-    return words.every((w) => text.includes(w))
-  })
-})
+const shown = computed(() => (data.value?.tests || []).filter((t) => {
+  if (status.value === 'failed' && !bad(t)) return false
+  if (status.value === 'new' && t.last) return false
+  return matches(t.file, t.name, t.tags)
+}))
 const tree = computed(() => buildTree(shown.value))
 // Few tests, or few left by a filter, show without further clicks.
 const unfold = computed(() => shown.value.length <= (q.value || status.value ? 200 : 40))
@@ -114,13 +148,22 @@ async function run(list) {
   } catch (e) { toastError(e); starting.value = false }
 }
 const chosen = computed(() => (data.value?.tests || []).filter((t) => selected.value.has(t.key)))
-const target = computed(() => (chosen.value.length ? chosen.value : shown.value))
+// What the button runs: the selected tests, else those the view shows.
+const inView = computed(() => {
+  if (view.value === 'endpoints') return [...shownEndpoints.value.flatMap((e) => e.tests), ...looseTests.value]
+  return view.value === 'services' ? data.value.tests : shown.value
+})
+const target = computed(() => (chosen.value.length ? chosen.value : inView.value))
 const runLabel = computed(() => {
   const n = target.value.length
   const tests = `${n} ${n === 1 ? 'test' : 'tests'}`
   if (chosen.value.length) return `Run selected ${tests}`
   return n === data.value.tests.length ? `Run all ${tests}` : `Run ${tests} shown`
 })
+const pick = computed(() => ({
+  has: (t) => selected.value.has(t.key), state, toggle, run, counts: (tests) => counts({ all: tests }),
+  file: (name) => links.value.file?.(name), disabled: starting.value || missing.value.length > 0,
+}))
 const canRun = computed(() => !starting.value && !missing.value.length && target.value.length > 0)
 </script>
 
@@ -138,7 +181,7 @@ const canRun = computed(() => !starting.value && !missing.value.length && target
   </PageHeader>
 
   <div v-if="error" class="card">
-    <EmptyState v-if="error.status === 400" :icon="FolderGit2" title="The repository is not connected" text="Connect GitLab to see the tests of any branch and run them from here."><router-link class="btn btn-primary" :to="`/projects/${slug}/settings`">Connect</router-link></EmptyState>
+    <EmptyState v-if="error.status === 400" :icon="FolderGit2" title="The repository is not connected" text="Connect GitLab to see the endpoints, services and tests of any branch and run them from here."><router-link class="btn btn-primary" :to="`/projects/${slug}/settings`">Connect</router-link></EmptyState>
     <EmptyState v-else :icon="AlertTriangle" title="The tests could not be read" :text="error.message"><div class="flex gap-2"><button class="btn" @click="load()">Try again</button><router-link class="btn" :to="`/projects/${slug}/settings`">Settings</router-link></div></EmptyState>
   </div>
   <Spinner v-else-if="!data" />
@@ -166,17 +209,24 @@ const canRun = computed(() => !starting.value && !missing.value.length && target
       <ul v-if="showErrors" class="mt-2 space-y-1 font-mono text-xs text-red-200 [overflow-wrap:anywhere]"><li v-for="e in data.errors" :key="e">{{ e }}</li></ul>
     </div>
 
+    <nav class="mb-4 flex gap-5 border-b border-ink-700/70" aria-label="Kinds of files">
+      <button v-for="x in views" :key="x.v" type="button" :aria-current="view === x.v ? 'page' : undefined" class="-mb-px flex shrink-0 items-center gap-2 border-b-2 pb-2.5 text-sm font-medium transition" :class="view === x.v ? 'border-indigo-400 text-white' : 'border-transparent text-ink-400 hover:text-ink-100'" @click="setView(x.v)">{{ x.label }}<span class="text-xs text-ink-400">{{ x.n }}</span></button>
+    </nav>
+
     <div class="mb-3 flex flex-wrap items-center gap-3">
-      <div class="flex max-w-full overflow-x-auto rounded-lg border border-ink-700 bg-ink-900 p-0.5">
+      <div v-if="filters.length" class="flex max-w-full overflow-x-auto rounded-lg border border-ink-700 bg-ink-900 p-0.5">
         <button v-for="f in filters" :key="f.v" type="button" :aria-pressed="status === f.v" class="flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1 text-sm font-medium transition" :class="status === f.v ? 'bg-ink-700 text-white' : 'text-ink-400 hover:text-ink-100'" @click="status = f.v">{{ f.label }}<span class="text-xs" :class="f.n ? f.cls : 'text-ink-500'">{{ f.n }}</span></button>
       </div>
       <div class="relative ml-auto w-full sm:w-80">
         <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-500" />
-        <input v-model="q" class="input py-1.5 pl-9" placeholder="Filter by name, folder or tag…" aria-label="Filter tests" />
+        <input v-model="q" class="input py-1.5 pl-9" :placeholder="placeholder" :aria-label="`Filter ${view}`" />
       </div>
     </div>
 
-    <div class="card overflow-hidden">
+    <div v-if="chosen.length && view !== 'tests'" class="mb-3 flex items-center gap-3 text-xs text-ink-400">{{ chosen.length }} {{ chosen.length === 1 ? 'test' : 'tests' }} selected<button type="button" class="link" @click="selected = new Set()">Clear</button></div>
+    <EndpointList v-if="view === 'endpoints'" :endpoints="shownEndpoints" :loose="looseTests" :total="data.endpoints.length" :narrowed="!!(q || status)" :pick="pick" />
+    <ServiceList v-else-if="view === 'services'" :services="shownServices" :total="data.services.length" :tests="data.tests.length" :images="data.images" :pick="pick" />
+    <div v-else class="card overflow-hidden">
       <EmptyState v-if="!shown.length" title="No tests match" text="Change the filter or the branch." />
       <template v-else>
         <div class="flex items-center gap-3 border-b border-ink-700/70 bg-ink-850/50 px-4 py-2 text-xs text-ink-400">
@@ -198,17 +248,7 @@ const canRun = computed(() => !starting.value && !missing.value.length && target
               <span class="flex shrink-0 gap-2 text-xs"><span v-if="counts(r.folder).failed" class="text-red-300">{{ counts(r.folder).failed }} failed</span><span v-if="counts(r.folder).passed" class="hidden text-emerald-300 sm:inline">{{ counts(r.folder).passed }} passed</span></span>
               <button type="button" class="btn btn-ghost btn-sm shrink-0" :disabled="starting || missing.length > 0" :title="`Run ${r.folder.all.length} tests`" :aria-label="`Run ${r.folder.name}`" @click="run(r.folder.all)"><Play class="h-3.5 w-3.5" /></button>
             </template>
-            <template v-else>
-              <input type="checkbox" class="h-4 w-4 shrink-0 accent-indigo-500" :aria-label="`Select ${r.test.name}`" :checked="selected.has(r.test.key)" @change="toggle([r.test])" />
-              <StatusIcon v-if="r.test.last" :status="r.test.last.status" /><span v-else class="grid h-4 w-4 shrink-0 place-items-center" title="Not run on this branch yet"><span class="h-2 w-2 rounded-full border border-ink-500" /></span>
-              <component :is="r.test.last ? 'router-link' : 'div'" :to="r.test.last ? `/tests/${r.test.last.test_id}` : undefined" class="min-w-0 flex-1">
-                <span class="block truncate text-sm text-ink-100">{{ r.test.name }}<span v-if="r.test.skipped" class="badge badge-neutral ml-2">skipped</span></span>
-                <span class="block truncate text-xs text-ink-400" :title="r.test.file">{{ r.test.description || r.test.file.split('/').pop() }}</span>
-              </component>
-              <span v-if="r.test.last?.duration_ms" class="hidden shrink-0 font-mono text-xs text-ink-400 sm:inline">{{ duration(r.test.last.duration_ms) }}</span>
-              <a v-if="links.file(r.test.file)" :href="links.file(r.test.file)" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm shrink-0" title="Open the file in GitLab" :aria-label="`Open ${r.test.file} in GitLab`"><ExternalLink class="h-3.5 w-3.5" /></a>
-              <button type="button" class="btn btn-ghost btn-sm shrink-0" :disabled="starting || missing.length > 0" title="Run this test" :aria-label="`Run ${r.test.name}`" @click="run([r.test])"><Play class="h-3.5 w-3.5" /></button>
-            </template>
+            <CollectionTest v-else :test="r.test" :pick="pick" />
           </li>
         </ul>
       </template>

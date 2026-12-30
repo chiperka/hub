@@ -13,6 +13,7 @@ import (
 	"chiperka-hub/internal/collection"
 	"chiperka-hub/internal/compile"
 	"chiperka-hub/internal/gitlab"
+	"chiperka-hub/internal/model"
 	"chiperka-hub/internal/registry"
 	"chiperka-hub/internal/store"
 )
@@ -57,6 +58,79 @@ type collectionTest struct {
 	Endpoint    string            `json:"endpoint,omitempty"`
 	Skipped     bool              `json:"skipped,omitempty"`
 	Last        *store.TestResult `json:"last"`
+}
+
+// collectionEndpoint is something the project can do over HTTP or on the command line.
+type collectionEndpoint struct {
+	File        string                      `json:"file"`
+	Name        string                      `json:"name"`
+	Description string                      `json:"description,omitempty"`
+	Tags        []string                    `json:"tags,omitempty"`
+	Service     string                      `json:"service,omitempty"`
+	Method      string                      `json:"method,omitempty"`
+	URL         string                      `json:"url,omitempty"`
+	Command     string                      `json:"command,omitempty"`
+	Args        []model.EndpointCmdArg      `json:"args,omitempty"`
+	StatusCode  int                         `json:"status_code,omitempty"`
+	Response    []model.EndpointJsonPathDoc `json:"response,omitempty"`
+}
+
+type collectionService struct {
+	File        string            `json:"file"`
+	Name        string            `json:"name"`
+	Description string            `json:"description,omitempty"`
+	Tags        []string          `json:"tags,omitempty"`
+	Image       string            `json:"image,omitempty"`
+	Command     string            `json:"command,omitempty"`
+	Weight      int               `json:"weight,omitempty"`
+	Environment map[string]string `json:"environment,omitempty"`
+	HealthCheck bool              `json:"healthcheck"`
+	Tests       int               `json:"tests"` // that start it
+}
+
+func endpointsOf(c *collection.Collection) []collectionEndpoint {
+	out := []collectionEndpoint{}
+	for _, e := range c.Endpoints {
+		x := collectionEndpoint{File: e.FilePath, Name: e.Name, Description: e.Description, Tags: e.Tags, Service: e.Service}
+		if e.HTTP != nil {
+			x.Method, x.URL = strings.ToUpper(e.HTTP.Method), e.HTTP.URL
+			if r := e.HTTP.Response; r != nil {
+				x.StatusCode = r.StatusCode
+				if r.Body != nil {
+					x.Response = r.Body.JsonPath
+				}
+			}
+		}
+		if e.Command != nil {
+			x.Command, x.Args = e.Command.Cmd, e.Command.Args
+			if x.Description == "" {
+				x.Description = e.Command.Description
+			}
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
+func servicesOf(c *collection.Collection) []collectionService {
+	uses := map[string]int{}
+	for _, su := range c.Suites {
+		for _, t := range su.Tests {
+			seen := map[string]bool{}
+			for _, s := range t.Services {
+				if !seen[s.Ref] {
+					seen[s.Ref] = true
+					uses[s.Ref]++
+				}
+			}
+		}
+	}
+	out := []collectionService{}
+	for _, s := range c.Services {
+		out = append(out, collectionService{File: s.FilePath, Name: s.Name, Description: s.Description, Tags: s.Tags, Image: s.Image,
+			Command: strings.Join(s.Command, " "), Weight: s.Weight, Environment: s.Environment, HealthCheck: s.HealthCheck != nil, Tests: uses[s.Name]})
+	}
+	return out
 }
 
 // source is a commit whose tests are read from the project's repository.
@@ -119,7 +193,7 @@ func (s *Server) handleProjectCollection(w http.ResponseWriter, r *http.Request)
 	images := s.repos.checkImages(ctx, src.cred, src.tests.Images())
 	out := map[string]any{
 		"branch": src.branch, "commit": src.commit, "default_branch": s.defaultBranch(ctx, p), "repository_url": configOf(p).Repository.URL,
-		"tests": tests, "images": images, "undefined": src.tests.Undefined, "errors": src.tests.Errors,
+		"tests": tests, "endpoints": endpointsOf(src.tests), "services": servicesOf(src.tests), "images": images, "undefined": src.tests.Undefined, "errors": src.tests.Errors,
 	}
 	if mr, err := src.gl.MergeRequest(ctx, src.branch); err == nil {
 		out["merge_request"] = mr

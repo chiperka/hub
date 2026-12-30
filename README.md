@@ -53,7 +53,7 @@ chiperka test --cloud
 
 In **project → Settings**, enter the address of the GitLab project and an access token (role Reporter, scopes `read_api`, `read_repository` and `read_registry`). Then:
 
-- **Collection** shows the tests of any branch as a tree with their last results, and runs all of them, a folder or a single test without CI.
+- **Collection** shows what the `.chiperka` files of any branch describe: endpoints and commands with the tests that cover them, services, and tests as a tree with their last results. It runs all tests, those of an endpoint or a folder, or a single one without CI.
 - Runs link to their branch, commit, merge request and CI job, and tests to their files. The CLI sends these since 1.10; for older ones the hub reads the commit from image names such as `…/my-branch:<commit>-app`.
 - Re-runs log in to the registry. Without a connection they cannot pull private images, because the hub forgets the login that CI sent when the run ends.
 

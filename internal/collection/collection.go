@@ -1,4 +1,4 @@
-// Package collection reads the tests of a repository the way the chiperka CLI
+// Package collection reads the tests, endpoints and services of a repository the way the chiperka CLI
 // does, but from an archive instead of a checkout.
 package collection
 
@@ -98,12 +98,14 @@ type Suite struct {
 
 type Collection struct {
 	Suites    []Suite
+	Endpoints []model.Endpoint
+	Services  []model.ServiceTemplate
 	Variables []string // $CHIPERKA_* names used by the files
 	Undefined []string // of them, those without a value
 	Errors    []string // files and tests that were left out
 }
 
-// Parse reads the tests found in the directories, replacing $CHIPERKA_* by variables.
+// Parse reads everything found in the directories, replacing $CHIPERKA_* by variables.
 func Parse(files Files, dirs []string, variables map[string]string) *Collection {
 	c := &Collection{}
 	fail := func(format string, args ...any) { c.Errors = append(c.Errors, fmt.Sprintf(format, args...)) }
@@ -117,6 +119,7 @@ func Parse(files Files, dirs []string, variables map[string]string) *Collection 
 
 	used := map[string]bool{}
 	services := model.NewServiceTemplateCollection()
+	endpoints := model.NewEndpointCollection()
 	var tests []model.Test
 	for _, name := range names {
 		data := variable.ReplaceAllFunc(files[name], func(m []byte) []byte {
@@ -159,8 +162,19 @@ func Parse(files Files, dirs []string, variables map[string]string) *Collection 
 				} else {
 					s.FilePath = name
 					services.AddTemplate(&s)
+					c.Services = append(c.Services, s)
 				}
-			case model.KindEndpoint: // describes the API, tests do not need it
+			case model.KindEndpoint: // describes the API, tests run without it
+				var e model.Endpoint
+				if err := node.Decode(&e); err != nil {
+					fail("%s: %v", name, err)
+				} else if e.Name == "" || endpoints.GetEndpoint(e.Name) != nil {
+					fail("%s: the endpoint has no name of its own (%q)", name, e.Name)
+				} else {
+					e.FilePath = name
+					endpoints.AddEndpoint(&e)
+					c.Endpoints = append(c.Endpoints, e)
+				}
 			default:
 				fail("%s: unknown kind %q", name, peek.Kind)
 			}

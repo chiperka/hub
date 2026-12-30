@@ -28,9 +28,26 @@ metadata: {name: web}
 spec:
   image: $CHIPERKA_WEB_IMAGE
 `,
+	".chiperka/tests/endpoints.chiperka": `kind: Endpoint
+metadata: {name: get-list, description: Lists everything}
+spec:
+  service: web
+  endpoint: {method: get, url: /, response: {statusCode: 200, body: {jsonPath: [{path: $.id, description: Its number}]}}}
+---
+kind: Endpoint
+metadata: {name: clean}
+spec:
+  service: web
+  command: {cmd: bin/clean, args: [{name: --all}]}
+---
+kind: Endpoint
+metadata: {name: clean}
+spec: {command: {cmd: bin/other}}
+`,
 	".chiperka/tests/a.chiperka": `kind: Test
 metadata: {name: list}
 spec:
+  endpoint: get-list
   services: [{ref: web}]
   execution: {executor: http, target: "http://web", request: {method: GET, url: /}}
   assertions:
@@ -167,6 +184,8 @@ func TestProjectCollectionAndRun(t *testing.T) {
 	var col struct {
 		Branch      string
 		Tests       []collectionTest
+		Endpoints   []collectionEndpoint
+		Services    []collectionService
 		Images      []imageCheck
 		Errors      []string
 		Undefined   []string
@@ -175,8 +194,20 @@ func TestProjectCollectionAndRun(t *testing.T) {
 	if code := h.do("GET", "/api/projects/demo/collection?branch=feat/x", "", nil, &col); code != 200 {
 		t.Fatalf("collection: %d", code)
 	}
-	if len(col.Tests) != 2 || len(col.Errors) != 1 || len(col.Undefined) != 0 {
+	if len(col.Tests) != 2 || len(col.Errors) != 2 || len(col.Undefined) != 0 {
 		t.Fatalf("collection: %+v", col)
+	}
+	if len(col.Endpoints) != 2 || col.Tests[0].Endpoint != "get-list" || col.Tests[1].Endpoint != "" {
+		t.Fatalf("endpoints: %+v", col.Endpoints)
+	}
+	if e := col.Endpoints[0]; e.Method != "GET" || e.URL != "/" || e.Service != "web" || e.StatusCode != 200 || len(e.Response) != 1 {
+		t.Errorf("HTTP endpoint: %+v", e)
+	}
+	if e := col.Endpoints[1]; e.Command != "bin/clean" || len(e.Args) != 1 || e.Method != "" {
+		t.Errorf("command: %+v", e)
+	}
+	if len(col.Services) != 1 || col.Services[0].Name != "web" || col.Services[0].Tests != 2 || !strings.HasSuffix(col.Services[0].Image, "-web") {
+		t.Errorf("services: %+v", col.Services)
 	}
 	if len(col.Images) != 1 || col.Images[0].Status != "missing" || !strings.Contains(col.Images[0].Image, "/feat-x:"+commitNew+"-web") {
 		t.Fatalf("images: %+v", col.Images)
